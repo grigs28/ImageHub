@@ -3016,7 +3016,7 @@ function srvDrawerRenderPane(){
         ? `<span style="margin-left:6px;color:#9fb6ff;font-size:12px">${SRV_SR[m]}</span>` : ""}${SRV_PRON.has(m)
         ? `<span style="margin-left:4px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px">拼</span>` : ""}${avail ? ""
         : '<span style="margin-left:6px;color:var(--muted);font-size:12px">待接入</span>'}<div class="sub">${SRV_HIST[m]
-        ? `历史：GPU${SRV_HIST[m].gpus.join("/")} · ${SRV_HIST[m].workers} worker/卡 · 并发${SRV_HIST[m].conc}`
+        ? `历史参考（2026-12-08）：GPU${SRV_HIST[m].gpus.join("/")} · ${SRV_HIST[m].workers} worker/卡 · 并发${SRV_HIST[m].conc}`
         : `每卡 worker ≤ ${max}`}</div></td>
       ${gcells}
       <td style="text-align:center"><input type="number" min="1" max="16"
