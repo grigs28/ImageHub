@@ -134,6 +134,15 @@ class ClusterConfigCenterTests(unittest.TestCase):
                        headers={"X-Agent-Token": "tok-a"}).json()
         self.assertEqual(d["domains"]["VID"]["video_timeout_s"], 0)
 
+    def test_ocr_domain_api_store_and_timeout(self):
+        r = self._patch("srv-a", {"domains": {"OCR": {
+            "enabled": True, "api_store": False, "timeout_s": 120}}})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = self.c.get("/api/cluster/config",
+                       headers={"X-Agent-Token": "tok-a"}).json()
+        self.assertEqual(d["domains"]["OCR"]["api_store"], False)
+        self.assertEqual(d["domains"]["OCR"]["timeout_s"], 120)
+
     def test_reject_gpu_outside_managed(self):
         r = self._patch("srv-a", {"domains": {"IMG": {
             "models": {"qwen": {"gpus": [3], "workers": 1}}}}})

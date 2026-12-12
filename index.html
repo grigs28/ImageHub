@@ -2610,18 +2610,23 @@ function srvDrawerOpen(s){
   SRV_DOMAINS.forEach(k => {
     apiStore[k] = ((s.domains || {})[k] || {}).api_store !== false;
   });
-  const vidCfg = ((s.domains || {}).VID || {});
-  const videoTimeout = Number.isFinite(Number(vidCfg.video_timeout_s))
-    ? Math.max(0, Math.min(14400, Number(vidCfg.video_timeout_s))) : 0;
-  const videoTimeoutFromCenter = vidCfg.video_timeout_s !== undefined;
+  const timeouts = {}, timeoutsFromCenter = {};
+  SRV_DOMAINS.forEach(k => {
+    const dv = ((s.domains || {})[k] || {});
+    let v = dv.timeout_s;
+    if(k === "VID" && v === undefined) v = dv.video_timeout_s;
+    timeouts[k] = Number.isFinite(Number(v))
+      ? Math.max(0, Math.min(14400, Number(v))) : 0;
+    timeoutsFromCenter[k] = v !== undefined;
+  });
   const tw = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
   const ttsWorkers = {};
   gpus.forEach(g => { const n = Number(tw[String(g)]) || 0; if(n > 0) ttsWorkers[g] = n; });
   const doms = {};
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
-             models, ttsWorkers, fallback, apiStore, videoTimeout,
-             videoTimeoutFromCenter, tab: null,
+             models, ttsWorkers, fallback, apiStore, timeouts,
+             timeoutsFromCenter, tab: null,
              prevFocus: document.activeElement};
 
   const title = document.getElementById("srvDrawerTitle");
@@ -2742,11 +2747,17 @@ function srvDrawerMergeEffective(d){
     });
     SRV_DRW.ttsWorkers = tw;
   }
-  if(!SRV_DRW.dirty.VID && !SRV_DRW.videoTimeoutFromCenter
-     && eff.video_timeout_s !== undefined){
-    SRV_DRW.videoTimeout = Math.max(0,
-      Math.min(14400, Number(eff.video_timeout_s) || 0));
-  }
+  const dts = (eff.domain_timeouts && typeof eff.domain_timeouts === "object")
+    ? eff.domain_timeouts : {};
+  SRV_DOMAINS.forEach(k => {
+    if(SRV_DRW.dirty[k] || SRV_DRW.timeoutsFromCenter[k]) return;
+    let v = dts[k];
+    if(k === "VID" && v === undefined) v = eff.video_timeout_s;
+    if(v !== undefined){
+      SRV_DRW.timeouts[k] = Math.max(0,
+        Math.min(14400, Number(v) || 0));
+    }
+  });
   if(merged){
     srvDrawerTabs();
     srvDrawerRenderPane();
@@ -2914,23 +2925,19 @@ function srvDrawerRenderPane(){
         style="color:#a9b3c6;cursor:help">ⓘ</span></td></tr>`;
   }).join("");
   const headBits = [];
-  if(k === "VID"){
-    headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px"
-        title="视频任务排队与生成超时；0=完全不限">
-        超时(秒)<input type="number" min="0" max="14400" step="60"
-          value="${Number(SRV_DRW.videoTimeout) || 0}"
-          data-drvvidtimeout="1" onchange="srvDrawerVidTimeout(this)"
-          style="width:100px">
-      </label>`);
-  }
-  if(["IMG", "VID", "TTS", "ASR"].includes(k)){
-    headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
-        title="API 调用结果是否进入图库/语音库，默认进">
-        <input type="checkbox" data-drvapi="${k}"
-          ${SRV_DRW.apiStore[k] ? "checked" : ""}
-          onchange="srvDrawerApiStore(this)"> API 入库
-      </label>`);
-  }
+  headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px"
+      title="该域请求/排队超时；0=生成不限（排队仍有 4 小时安全上限）">
+      超时(秒)<input type="number" min="0" max="14400" step="60"
+        value="${Number(SRV_DRW.timeouts[k]) || 0}"
+        data-drvtimeout="${k}" onchange="srvDrawerTimeout(this)"
+        style="width:100px">
+    </label>`);
+  headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
+      title="API 调用结果是否进入对应库，默认进">
+      <input type="checkbox" data-drvapi="${k}"
+        ${SRV_DRW.apiStore[k] ? "checked" : ""}
+        onchange="srvDrawerApiStore(this)"> API 入库
+    </label>`);
   const apiHtml = headBits.length
     ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:18px;margin-bottom:6px">${headBits.join("")}</div>`
     : "";
@@ -3007,13 +3014,14 @@ function srvDrawerConc(inp){
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
 }
-function srvDrawerVidTimeout(inp){
+function srvDrawerTimeout(inp){
   if(!SRV_DRW) return;
+  const k = inp.dataset.drvtimeout;
   let n = parseInt(inp.value || "0", 10);
   if(isNaN(n)) n = 0;
-  SRV_DRW.videoTimeout = Math.max(0, Math.min(14400, n));
-  SRV_DRW.videoTimeoutFromCenter = true;
-  SRV_DRW.dirty.VID = true;
+  SRV_DRW.timeouts[k] = Math.max(0, Math.min(14400, n));
+  SRV_DRW.timeoutsFromCenter[k] = true;
+  SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
 }
 function srvDrawerApiStore(inp){
@@ -3089,6 +3097,11 @@ function srvDrawerBody(){
     if(k === "IMG" || k === "TTS" || k === "ASR"){
       item.fallback = SRV_DRW.fallback[k] || "";
     }
+    // API 入库与超时：六个 tab 都下发
+    item.api_store = !!SRV_DRW.apiStore[k];
+    item.timeout_s = Math.max(0,
+      Math.min(14400, Number(SRV_DRW.timeouts[k]) || 0));
+    if(k === "VID") item.video_timeout_s = item.timeout_s;
     domains[k] = item;
   });
   body.domains = domains;

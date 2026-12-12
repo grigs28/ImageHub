@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.31"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.32"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -266,7 +266,8 @@ _DEF_SETTINGS = {"backend": "direct", "gate": False, "clocks": False,
                  "asr_idle_ttl_s": 300, "asr_fallback": "paraformer-zh",
                  "tts_fallback": "", "img_fallback": "",
                  "api_store": {"image": True, "video": True, "voice": True,
-                               "asr": True},
+                               "asr": True, "ocr": True, "paddleocr": True},
+                 "domain_timeouts": {},
                  "api_temp_ttl_h": 24, "asr_ttl_h": 168,
                  "vid_tela_instances": 1, "video_timeout_s": 0,
                  "servers": [], "managed_gpus": [],
@@ -828,11 +829,32 @@ def _queue_limit():
         return 500
 
 
+def _domain_for_target(target):
+    t = str(target or "")
+    if t.startswith("direct:"):
+        m = t.split(":", 1)[1]
+        return "VID" if m in ("h3v", "h3v2", "h3ray", "k6") else "IMG"
+    if t == "tts" or t.startswith("tts"):
+        return "TTS"
+    if "asr" in t:
+        return "ASR"
+    return "IMG"
+
+
 def _queue_timeout(target=None):
-    # 视频目标单独使用 video_timeout_s；0 = 排队也不超时
-    if str(target or "").startswith(("direct:h3v", "direct:h3ray",
-                                        "direct:k6")):
-        return float(_video_timeout_s())
+    """队列等待上限；0 视为不限时，排队仍用 14400s 安全上限。"""
+    t = str(target or "")
+    if t.startswith(("direct:h3v", "direct:h3ray", "direct:k6")):
+        v = _video_timeout_s()
+        return float(v if v > 0 else 14400)
+    try:
+        dom = _domain_for_target(target)
+        to = (_settings.get("domain_timeouts") or {}).get(dom)
+        if to is not None:
+            to = int(to)
+            return float(to if to > 0 else 14400)
+    except (TypeError, ValueError):
+        pass
     try:
         return max(1.0, float(_settings.get("queue_timeout", 600)))
     except Exception:
@@ -5147,9 +5169,17 @@ def _cluster_config_payload(s):
     sid = str((s or {}).get("id") or "")
     doms = {}
     for k, v in ((s or {}).get("domains") or {}).items():
-        if k not in _CLUSTER_MODEL_DOMAINS or not isinstance(v, dict):
+        if not isinstance(v, dict):
             continue
-        if not v.get("managed"):
+        if k in ("OCR", "PADDLEOCR"):
+            item = {"enabled": bool(v.get("enabled"))}
+            if isinstance(v.get("api_store"), bool):
+                item["api_store"] = v["api_store"]
+            if isinstance(v.get("timeout_s"), int):
+                item["timeout_s"] = v["timeout_s"]
+            doms[str(k)] = item
+            continue
+        if k not in _CLUSTER_MODEL_DOMAINS or not v.get("managed"):
             continue
         item = {"enabled": bool(v.get("enabled")),
                 "models": v.get("models") if isinstance(v.get("models"), dict)
@@ -5168,6 +5198,8 @@ def _cluster_config_payload(s):
             item["tts_gpu_workers"] = tw
         if isinstance(v.get("api_store"), bool):
             item["api_store"] = v["api_store"]
+        if isinstance(v.get("timeout_s"), int):
+            item["timeout_s"] = v["timeout_s"]
         if k == "VID" and isinstance(v.get("video_timeout_s"), int):
             item["video_timeout_s"] = v["video_timeout_s"]
         doms[str(k)] = item
@@ -5437,13 +5469,34 @@ def api_server_patch(sid: str, req: dict, request: Request):
                     changed = True
             if isinstance(req.get("domains"), dict):
                 d = dict(_settings.get("local_domains") or {})
+                tos = dict(_settings.get("domain_timeouts") or {})
                 for k, v in req["domains"].items():
-                    if k in _DOMAINS and isinstance(v, dict) and "enabled" in v:
-                        bv = bool(v.get("enabled"))
-                        if d.get(k) != bv:
-                            d[k] = bv
-                            changed = True
+                    if k in _DOMAINS and isinstance(v, dict):
+                        if "enabled" in v:
+                            bv = bool(v.get("enabled"))
+                            if d.get(k) != bv:
+                                d[k] = bv
+                                changed = True
+                        if "timeout_s" in v:
+                            try:
+                                tv = int(v.get("timeout_s") or 0)
+                            except (TypeError, ValueError):
+                                raise HTTPException(400, "timeout_s 需为 0~14400")
+                            tv = max(0, min(14400, tv))
+                            if tos.get(k) != tv:
+                                tos[k] = tv
+                                changed = True
+                        if "api_store" in v:
+                            mp = {"IMG": "image", "VID": "video",
+                                  "TTS": "voice", "ASR": "asr",
+                                  "OCR": "ocr", "PADDLEOCR": "paddleocr"}
+                            st = dict(_settings.get("api_store") or {})
+                            if k in mp and st.get(mp[k]) != bool(v.get("api_store")):
+                                st[mp[k]] = bool(v.get("api_store"))
+                                _settings["api_store"] = st
+                                changed = True
                 _settings["local_domains"] = d
+                _settings["domain_timeouts"] = tos
             if changed:
                 _save_settings()
         return {"ok": True}
@@ -5502,6 +5555,24 @@ def api_server_patch(sid: str, req: dict, request: Request):
                     if cur.get("enabled") != bv:
                         cur["enabled"] = bv
                         changed = True
+                if k in ("OCR", "PADDLEOCR"):
+                    if "timeout_s" in v:
+                        try:
+                            tv = int(v.get("timeout_s") or 0)
+                        except (TypeError, ValueError):
+                            raise HTTPException(400, "timeout_s 需为 0~14400")
+                        if not 0 <= tv <= 14400:
+                            raise HTTPException(400, "timeout_s 需为 0~14400")
+                        if cur.get("timeout_s") != tv:
+                            cur["timeout_s"] = tv
+                            changed = True
+                    if "api_store" in v:
+                        bv = bool(v.get("api_store"))
+                        if cur.get("api_store") != bv:
+                            cur["api_store"] = bv
+                            changed = True
+                    d[k] = cur
+                    continue
                 if k in _CLUSTER_MODEL_DOMAINS:
                     mg = _server_managed_gpus(s)
                     if "managed" in v:
@@ -5531,6 +5602,16 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             elif not cur.get("tts_gpu_workers") and cur["models"]:
                                 raise HTTPException(
                                     400, "TTS 需同时提供 tts_gpu_workers")
+                    if "timeout_s" in v:
+                        try:
+                            tv = int(v.get("timeout_s") or 0)
+                        except (TypeError, ValueError):
+                            raise HTTPException(400, "timeout_s 需为 0~14400")
+                        if not 0 <= tv <= 14400:
+                            raise HTTPException(400, "timeout_s 需为 0~14400")
+                        if cur.get("timeout_s") != tv:
+                            cur["timeout_s"] = tv
+                            changed = True
                     if k == "VID" and "video_timeout_s" in v:
                         try:
                             vt = int(v.get("video_timeout_s") or 0)
@@ -5541,7 +5622,7 @@ def api_server_patch(sid: str, req: dict, request: Request):
                         if cur.get("video_timeout_s") != vt:
                             cur["video_timeout_s"] = vt
                             changed = True
-                    if k in ("IMG", "VID", "TTS", "ASR") and "api_store" in v:
+                    if "api_store" in v:
                         bv = bool(v.get("api_store"))
                         if cur.get("api_store") != bv:
                             cur["api_store"] = bv
@@ -8365,6 +8446,22 @@ def _cluster_cfg_validate(domains):
     out = {}
     allowed = None
     for k, v in domains.items():
+        if k in ("OCR", "PADDLEOCR"):
+            if not isinstance(v, dict):
+                raise ValueError(f"{k}: 域配置需为对象")
+            item = {"enabled": bool(v.get("enabled", True))}
+            if "api_store" in v:
+                item["api_store"] = bool(v.get("api_store"))
+            if "timeout_s" in v:
+                try:
+                    tv = int(v.get("timeout_s") or 0)
+                except (TypeError, ValueError):
+                    raise ValueError("timeout_s 需为 0~14400")
+                if not 0 <= tv <= 14400:
+                    raise ValueError("timeout_s 需为 0~14400")
+                item["timeout_s"] = tv
+            out[k] = item
+            continue
         if k not in _CLUSTER_MODEL_DOMAINS:
             raise ValueError(f"未知域 {k}")
         if not isinstance(v, dict):
@@ -8417,6 +8514,14 @@ def _cluster_cfg_validate(domains):
     for k, item in out.items():
         if "api_store" in domains[k]:
             item["api_store"] = bool(domains[k].get("api_store"))
+        if "timeout_s" in domains[k]:
+            try:
+                tv = int(domains[k].get("timeout_s") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("timeout_s 需为 0~14400")
+            if not 0 <= tv <= 14400:
+                raise ValueError("timeout_s 需为 0~14400")
+            item["timeout_s"] = tv
         if k == "VID" and "video_timeout_s" in domains[k]:
             try:
                 vt = int(domains[k].get("video_timeout_s") or 0)
@@ -8454,7 +8559,7 @@ def _cluster_cfg_apply(data):
         old = {k: _settings.get(k) for k in
                ("img_models", "tts_models", "tts_gpu_workers", "asr_models",
                 "img_fallback", "tts_fallback", "asr_fallback", "api_store",
-                "video_timeout_s")}
+                "video_timeout_s", "domain_timeouts")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -8493,7 +8598,8 @@ def _cluster_cfg_apply(data):
                         _settings[key] = fb
             store = dict(_settings.get("api_store") or {})
             for dom, kind in (("IMG", "image"), ("VID", "video"),
-                              ("TTS", "voice"), ("ASR", "asr")):
+                              ("TTS", "voice"), ("ASR", "asr"),
+                              ("OCR", "ocr"), ("PADDLEOCR", "paddleocr")):
                 if dom in cleaned and "api_store" in cleaned[dom]:
                     store[kind] = bool(cleaned[dom]["api_store"])
             if store != (_settings.get("api_store") or {}):
@@ -8501,6 +8607,12 @@ def _cluster_cfg_apply(data):
             if "VID" in cleaned and "video_timeout_s" in cleaned["VID"]:
                 _settings["video_timeout_s"] = int(
                     cleaned["VID"]["video_timeout_s"])
+            tos = dict(_settings.get("domain_timeouts") or {})
+            for dom, item in cleaned.items():
+                if "timeout_s" in item:
+                    tos[dom] = int(item["timeout_s"])
+            if tos != (_settings.get("domain_timeouts") or {}):
+                _settings["domain_timeouts"] = tos
             if not _save_settings():
                 raise RuntimeError("写 settings.json 失败")
         except Exception:
@@ -8600,7 +8712,8 @@ def _cluster_config_loop():
 
 _EFFECTIVE_CFG_KEYS = ("img_models", "tts_models", "tts_gpu_workers",
                        "asr_models", "img_fallback", "tts_fallback",
-                       "asr_fallback", "api_store", "video_timeout_s")
+                       "asr_fallback", "api_store", "video_timeout_s",
+                       "domain_timeouts")
 
 
 def _effective_cfg_snapshot():

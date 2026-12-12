@@ -1,5 +1,10 @@
 ImageHub
 
+2026-12-12  v0.39.32 六个 tab 统一「API 入库 + 超时」：
+- IMG/VID/TTS/ASR/OCR/PADDLEOCR 都有复选框与超时输入，默认入库、超时 0；
+- api_store 增加 ocr/paddleocr 键；domains[k].timeout_s 下发为 domain_timeouts；
+- 队列等待对 0 使用 14400s 安全上限（避免无限占线程）；VID 生成仍 0=不限；
+- 已部署 50/70/71。
 2026-12-12  v0.39.31 VID 超时随服务器配置下发：
 - 抽屉 VID tab 右上角「超时(秒)」，默认 0=不限；写入 domains.VID.video_timeout_s；
 - 中心校验 0~14400，节点应用为本地 video_timeout_s（排队与生成同值）；
