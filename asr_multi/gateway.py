@@ -38,6 +38,15 @@ BFF_BASE = os.environ.get("IMAGEHUB_BFF", "https://127.0.0.1:5569")
 BFF_STATUS = BFF_BASE + "/api/status"
 BFF_CA = os.environ.get("IMAGEHUB_CA", "/etc/imagehub/tls/imagehub.crt")
 BFF_ADMIN_KEY = os.environ.get("IMAGEHUB_ADMIN_KEY", "")   # ASR 专用，勿回退其它服务凭据
+NODE_TOKEN = os.environ.get("IMAGEHUB_NODE_TOKEN", "").strip()
+
+
+def _bff_headers(extra=None):
+    """节点 BFF 要求 X-Node-Token；与 BFF 同机，从 systemd 环境读取。"""
+    h = dict(extra or {})
+    if NODE_TOKEN:
+        h["X-Node-Token"] = NODE_TOKEN
+    return h
 
 # 已实现 available=True；其余模型先占位，下载/适配后打开。
 WORKERS = {
@@ -213,9 +222,15 @@ def _free_mem(gpu):
 
 
 def _bff_image_busy():
-    """BFF 图像侧状态：True=忙，False=空闲，None=不可达。"""
+    """BFF 图像侧状态：True=忙，False=空闲，None=不可达/鉴权失败。"""
     try:
-        d = requests.get(BFF_STATUS, verify=BFF_CA, timeout=5).json()
+        r = requests.get(BFF_STATUS, headers=_bff_headers(), verify=BFF_CA,
+                         timeout=5)
+        if r.status_code != 200:
+            return None
+        d = r.json()
+        if not isinstance(d, dict):
+            return None
         return bool(d.get("busy") or d.get("switching")
                     or int(d.get("active") or 0) > 0)
     except Exception:
@@ -224,12 +239,13 @@ def _bff_image_busy():
 
 def _bff_release_image_backends():
     """请 BFF 停掉图像后端（ComfyUI/直连），释放常驻显存。"""
-    if not BFF_ADMIN_KEY:
+    if not BFF_ADMIN_KEY and not NODE_TOKEN:
         return False
+    hdrs = _bff_headers({"Authorization": f"Bearer {BFF_ADMIN_KEY}"}
+                        if BFF_ADMIN_KEY else {})
     try:
-        r = requests.post(BFF_BASE + "/api/image/release", json={},
-                          timeout=120, verify=BFF_CA,
-                          headers={"Authorization": f"Bearer {BFF_ADMIN_KEY}"})
+        r = requests.post(BFF_BASE + "/api/internal/image/release", json={},
+                          timeout=120, verify=BFF_CA, headers=hdrs)
         return r.status_code == 200
     except Exception:
         return False

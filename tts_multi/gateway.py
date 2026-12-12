@@ -142,7 +142,8 @@ def _adopt_bff_state():
     try:
         bff = os.environ.get("IMAGEHUB_BFF", "https://127.0.0.1:5569")
         ca = os.environ.get("IMAGEHUB_CA", "/etc/imagehub/tls/imagehub.crt")
-        r = requests.get(bff + "/api/tts/status", verify=ca, timeout=5)
+        r = requests.get(bff + "/api/tts/status", headers=_bff_headers(),
+                         verify=ca, timeout=5)
         if r.status_code == 200 and r.json().get("loaded"):
             _resident["model"] = "qwen3-tts"
     except Exception:
@@ -249,13 +250,27 @@ def _loading_dec(model):
                 _loading.pop(model, None)          # 图像优先窗口：期间等待中的 TTS 请求立即 503，避免环等待
 BFF_STATUS = os.environ.get("IMAGEHUB_BFF", "https://127.0.0.1:5569") + "/api/status"
 BFF_CA = os.environ.get("IMAGEHUB_CA", "/etc/imagehub/tls/imagehub.crt")
+NODE_TOKEN = os.environ.get("IMAGEHUB_NODE_TOKEN", "").strip()
+
+
+def _bff_headers(extra=None):
+    """节点 BFF 要求 X-Node-Token；与 BFF 同机，从 systemd 环境读取。"""
+    h = dict(extra or {})
+    if NODE_TOKEN:
+        h["X-Node-Token"] = NODE_TOKEN
+    return h
 
 
 def _bff_image_busy():
-    """BFF 图像侧状态：True=忙，False=空闲，None=不可达（调用方须 fail-closed）。"""
+    """BFF 图像侧状态：True=忙，False=空闲，None=不可达/鉴权失败（调用方须 fail-closed）。"""
     try:
-        r = requests.get(BFF_STATUS, verify=BFF_CA, timeout=5)
+        r = requests.get(BFF_STATUS, headers=_bff_headers(), verify=BFF_CA,
+                         timeout=5)
+        if r.status_code != 200:
+            return None
         d = r.json()
+        if not isinstance(d, dict):
+            return None
         return bool(d.get("busy") or d.get("switching")
                     or int(d.get("active") or 0) > 0)
     except Exception:
@@ -377,13 +392,14 @@ BFF_MANAGED = {"qwen3-tts"}
 def _bff_release_image_backends():
     """让 BFF 停掉图像后端（ComfyUI/直连），释放其常驻显存。"""
     key = os.environ.get("QWEN_TTS_ADMIN_KEY", "")
-    if not key:
+    if not key and not NODE_TOKEN:
         return
     bff = os.environ.get("IMAGEHUB_BFF", "https://127.0.0.1:5569")
     ca = os.environ.get("IMAGEHUB_CA", "/etc/imagehub/tls/imagehub.crt")
+    hdrs = _bff_headers({"Authorization": f"Bearer {key}"} if key else {})
     try:
-        requests.post(bff + "/api/image/release", json={}, timeout=120,
-                      headers={"Authorization": f"Bearer {key}"}, verify=ca)
+        requests.post(bff + "/api/internal/image/release", json={}, timeout=120,
+                      headers=hdrs, verify=ca)
     except Exception:
         pass
 
@@ -1245,7 +1261,8 @@ def _bff_tts_unload():
     # 状态未知、异常、字段缺失、部分加载一律按原逻辑卸载（fail-closed，
     # 否则可能漏停仍在占显存的 TTS，破坏图像/视频的显存互斥）。
     try:
-        r = requests.get(bff + "/api/tts/status", verify=ca, timeout=3)
+        r = requests.get(bff + "/api/tts/status", headers=_bff_headers(),
+                         verify=ca, timeout=3)
         r.raise_for_status()
         st = r.json()
     except Exception:
@@ -1262,7 +1279,8 @@ def _bff_tts_unload():
         return
     try:
         requests.post(bff + "/api/tts/unload", json={}, timeout=120,
-                      headers={"Authorization": f"Bearer {key}"}, verify=ca)
+                      headers=_bff_headers(
+                          {"Authorization": f"Bearer {key}"}), verify=ca)
     except Exception:
         pass
 
@@ -1804,7 +1822,8 @@ def _qwen_bff_adapter():
     try:
         bff = os.environ.get("IMAGEHUB_BFF", "https://127.0.0.1:5569")
         ca = os.environ.get("IMAGEHUB_CA", "/etc/imagehub/tls/imagehub.crt")
-        r = requests.get(bff + "/api/tts/status", verify=ca, timeout=5)
+        r = requests.get(bff + "/api/tts/status", headers=_bff_headers(),
+                         verify=ca, timeout=5)
         if r.status_code == 200:
             return ((r.json().get("adapter") or {}).get("id") or "")
     except Exception:

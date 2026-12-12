@@ -169,6 +169,18 @@ class ClusterConfigNodeTests(unittest.TestCase):
         self.assertTrue(imagehub._settings["model_enabled"]["zimage"])
         self.assertFalse(imagehub._settings["tts_enabled"])
 
+    def test_apply_local_domains_enabled(self):
+        """抽屉的域启用必须落到节点 local_domains（不只是中心路由）。"""
+        imagehub._settings["local_domains"] = {"IMG": True}
+        d = _snap(11, domains={
+            "TTS": {"enabled": False, "models": {},
+                    "tts_gpu_workers": {"0": 1}},
+            "ASR": {"enabled": True, "models": {}}})
+        self.assertEqual(imagehub._cluster_cfg_apply(d), "applied")
+        self.assertFalse(imagehub._settings["local_domains"]["TTS"])
+        self.assertTrue(imagehub._settings["local_domains"]["ASR"])
+        self.assertTrue(imagehub._settings["local_domains"]["IMG"])
+
     def test_save_failure_rolls_back(self):
         imagehub._settings["img_models"] = {
             "zimage": {"gpus": [0], "workers": 1}}

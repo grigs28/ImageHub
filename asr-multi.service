@@ -10,6 +10,8 @@ WorkingDirectory=/opt/vLLM/imagehub
 Environment=IMAGEHUB_SETTINGS=/opt/vLLM/imagehub/settings.json
 Environment=ASR_GATEWAY_KEY=e92659e258bb2323e961cb329c36367b
 Environment=TTS_GATEWAY_KEY=e92659e258bb2323e961cb329c36367b
+# 节点 BFF 要求 X-Node-Token；与 BFF 共用同一令牌文件（0600）
+EnvironmentFile=-/etc/imagehub/session.env
 ExecStart=/opt/conda3/envs/imagegen/bin/python -m asr_multi.gateway --port 5577
 Restart=on-failure
 RestartSec=5

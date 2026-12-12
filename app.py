@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.42"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.43"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -1089,7 +1089,7 @@ def _forward_auth_ok(request, body):
 
 _NODE_ALLOW_EXACT = ("/api/status", "/api/models", "/api/queue", "/api/gpu",
                      "/api/version", "/api/compare", "/api/edit",
-                     "/api/config/status")
+                     "/api/config/status", "/api/internal/image/release")
 _NODE_ALLOW_PREFIX = ("/v1/", "/api/design/", "/api/video/", "/api/tts/",
                       "/api/asr/", "/api/history", "/api/jobs/", "/image/",
                       "/thumb/", "/api/internal/video/")
@@ -1926,7 +1926,25 @@ def _image_release_for_asr():
 
 @contextlib.contextmanager
 def _asr_resource_session(timeout=900):
-    """ASR 资源窗口：拿票→停图像→放票→标记 ASR active；不长时间占票。"""
+    """ASR 资源窗口：拿票→停图像→放票→标记 ASR active；不长时间占票。
+
+    ASR 已经 active 时直接复用窗口：并发请求无需再次等待图像空闲/停图像，
+    否则每条请求都重复释放后端，既慢又让并发请求看起来串行。
+    """
+    global _asr_active
+    with _cond:
+        if _asr_active > 0:
+            _asr_active += 1
+            _cond.notify_all()
+            reuse = True
+        else:
+            reuse = False
+    if reuse:
+        try:
+            yield
+        finally:
+            _asr_active_dec()
+        return
     deadline = time.time() + timeout
     while True:
         left = deadline - time.time()
@@ -1939,7 +1957,10 @@ def _asr_resource_session(timeout=900):
         try:
             if _image_busy():
                 continue
-            _image_release_for_asr()
+            with _cond:
+                already = _asr_active > 0
+            if not already:
+                _image_release_for_asr()
             _asr_active_inc()
             _arbiter_release()
             acquired = False
@@ -3893,7 +3914,10 @@ def v1_generate(req: OAIImageRequest, request: Request):
         raise HTTPException(500, err)
     data = []
     if req.response_format == "b64_json":
-        path = os.path.join(OUTPUT_DIR, res["image"])
+        # ComfyUI 输出在 /opt/ComfyUI/output，直连输出在 OUTPUT_DIR；统一走回退查找
+        path = _find_source(res["image"])
+        if not path:
+            raise HTTPException(500, f"找不到生成结果文件: {res['image']}")
         with open(path, "rb") as f:
             data.append({"b64_json": base64.b64encode(f.read()).decode(),
                          "revised_prompt": req.prompt})
@@ -4211,7 +4235,7 @@ def _video_worker_raylight(job_id, req):
                                 raise RuntimeError("Raylight 生成失败")
                             _video_set(job_id, status="running", progress=60)
                     if not item:
-                        raise RuntimeError(f"Raylight 生成超时（{_hard}s）")
+                        raise RuntimeError(f"Raylight 生成超时（{_tmo}s）")
                     _video_set(job_id, status="running", progress=90)
                     from urllib.parse import quote as _q
                     fn = item.get("filename") or ""
@@ -4448,7 +4472,7 @@ def _video_worker_http(job_id, req, svc_key):
                             msg = err.get("message") if isinstance(err, dict) else err
                             raise RuntimeError(msg or "视频生成失败")
                     else:
-                        raise RuntimeError(f"视频生成超时（{_hard}s）")
+                        raise RuntimeError(f"视频生成超时（{_tmo}s）")
                     with _VIDEO_JOBS_LOCK:
                         store = bool((_VIDEO_JOBS.get(job_id) or {}).get("store", True))
                     name = (f"vid_{job_id}.mp4" if store
@@ -9005,7 +9029,7 @@ def _cluster_cfg_apply(data):
                 "img_fallback", "tts_fallback", "asr_fallback", "api_store",
                 "video_timeout_s", "domain_timeouts",
                 "domain_retention_days", "video_ttl_days", "model_enabled",
-                "tts_enabled")}
+                "tts_enabled", "local_domains")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -9052,6 +9076,12 @@ def _cluster_cfg_apply(data):
                     store[kind] = bool(cleaned[dom]["api_store"])
             if store != (_settings.get("api_store") or {}):
                 _settings["api_store"] = store
+            ld = dict(_settings.get("local_domains") or {})
+            for dom, item in cleaned.items():
+                if "enabled" in item:
+                    ld[dom] = bool(item["enabled"])
+            if ld != (_settings.get("local_domains") or {}):
+                _settings["local_domains"] = ld
             if "IMG" in cleaned and "model_enabled" in cleaned["IMG"]:
                 me = dict(_settings.get("model_enabled") or {})
                 me.update(cleaned["IMG"]["model_enabled"])
@@ -10748,6 +10778,34 @@ def api_asr_preload(req: dict, request: Request):
             raise HTTPException(503, "ASR 网关不可达")
 
 
+def _asr_transcribe_blocking(model, language, prompt, response_format,
+                             filename, data, content_type):
+    """同步线程内占用 ASR 资源窗口并调用网关。
+
+    资源窗口包含等待图像空闲、排队拿票、停图像后端和长时间轮询；放在 async
+    端点里会阻塞整个 BFF 事件循环，令并发请求端到端串行化。
+    """
+    with _asr_resource_session():
+        body, ctype = _multipart_encode(
+            {"model": model, "language": language or "auto",
+             "prompt": prompt or "", "response_format": response_format},
+            {"file": (filename, data, content_type)})
+        rq = urllib.request.Request(
+            ASR_GATEWAY_URL + "/v1/audio/transcriptions", data=body,
+            method="POST", headers={"Content-Type": ctype,
+                                    "X-Api-Key": ASR_GATEWAY_KEY})
+        try:
+            with urllib.request.urlopen(rq, timeout=1800) as r:
+                return (r.read(),
+                        r.headers.get_content_type() or "application/json")
+        except urllib.error.HTTPError as e:
+            raise HTTPException(e.code if e.code >= 400 else 503,
+                                e.read().decode("utf-8", "ignore")[:300])
+        except Exception:
+            logger.warning("ASR 网关不可达", exc_info=True)
+            raise HTTPException(503, "ASR 网关不可达")
+
+
 @app.post("/v1/audio/transcriptions")
 async def v1_audio_transcriptions(
         request: Request,
@@ -10767,50 +10825,34 @@ async def v1_audio_transcriptions(
     data = await file.read(200 * 1024 * 1024 + 1)
     if len(data) > 200 * 1024 * 1024:
         raise HTTPException(400, "音频文件超过 200MB")
-    with _asr_resource_session():
-        body, ctype = _multipart_encode(
-            {"model": model, "language": language or "auto",
-             "prompt": prompt or "", "response_format": response_format},
-            {"file": (file.filename or "audio.wav", data,
-                      file.content_type or "audio/wav")})
-        rq = urllib.request.Request(
-            ASR_GATEWAY_URL + "/v1/audio/transcriptions", data=body,
-            method="POST", headers={"Content-Type": ctype,
-                                    "X-Api-Key": ASR_GATEWAY_KEY})
+    out, mt = await run_in_threadpool(
+        _asr_transcribe_blocking, model, language, prompt,
+        response_format, file.filename or "audio.wav", data,
+        file.content_type or "audio/wav")
+    if _api_store("asr"):
         try:
-            with urllib.request.urlopen(rq, timeout=1800) as r:
-                out = r.read()
-                mt = r.headers.get_content_type() or "application/json"
-        except urllib.error.HTTPError as e:
-            raise HTTPException(e.code if e.code >= 400 else 503,
-                                e.read().decode("utf-8", "ignore")[:300])
-        except Exception:
-            logger.warning("ASR 网关不可达", exc_info=True)
-            raise HTTPException(503, "ASR 网关不可达")
-        if _api_store("asr"):
+            text = ""
+            meta = {}
+            if mt == "application/json":
+                meta = json.loads(out.decode("utf-8"))
+                text = str(meta.get("text") or "")
+            else:
+                text = out.decode("utf-8", "ignore")
+            conn = db()
             try:
-                text = ""
-                meta = {}
-                if mt == "application/json":
-                    meta = json.loads(out.decode("utf-8"))
-                    text = str(meta.get("text") or "")
-                else:
-                    text = out.decode("utf-8", "ignore")
-                conn = db()
-                try:
-                    conn.execute(
-                        "INSERT INTO asr_results(id,created,model,language,text,chars,"
-                        "duration,elapsed,rtf,owner) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (uuid.uuid4().hex, time.time(), model, language or "auto",
-                         text, len(text), meta.get("duration"),
-                         meta.get("elapsed"), meta.get("rtf"),
-                         _request_identity(request, apikey)))
-                    conn.commit()
-                finally:
-                    conn.close()
-            except Exception:
-                logger.warning("ASR 结果入库失败", exc_info=True)
-        return Response(content=out, media_type=mt)
+                conn.execute(
+                    "INSERT INTO asr_results(id,created,model,language,text,chars,"
+                    "duration,elapsed,rtf,owner) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (uuid.uuid4().hex, time.time(), model, language or "auto",
+                     text, len(text), meta.get("duration"),
+                     meta.get("elapsed"), meta.get("rtf"),
+                     _request_identity(request, apikey)))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            logger.warning("ASR 结果入库失败", exc_info=True)
+    return Response(content=out, media_type=mt)
 
 
 @app.get("/api/asr/history")
@@ -11084,16 +11126,8 @@ def _busy():
     )
 
 
-@app.post("/api/image/release")
-def api_image_release(request: Request):
-    """TTS 进场前释放图像后端（停 ComfyUI + 直连服务），由网关在显存不足时调用。
-
-    仅接受本机回环调用 + 管理员凭据；图像忙时拒绝（409），避免打断在途生成。
-    """
-    _require_admin(request)
-    host = getattr(getattr(request, "client", None), "host", "") or ""
-    if host not in ("127.0.0.1", "::1", "localhost"):
-        raise HTTPException(403, "仅允许本机调用")
+def _image_release_core():
+    """停掉 ComfyUI + 直连服务，释放图像后端占用的显存。"""
     if _image_busy():
         raise HTTPException(409, "图像后端正在忙，拒绝释放")
     if not _comfy_lock.acquire(timeout=60):
@@ -11122,6 +11156,32 @@ def api_image_release(request: Request):
         return {"ok": True, "stopped": stopped}
     finally:
         _comfy_lock.release()
+
+
+def _require_local(request):
+    host = getattr(getattr(request, "client", None), "host", "") or ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "仅允许本机调用")
+
+
+@app.post("/api/internal/image/release")
+def api_internal_image_release(request: Request):
+    """内部接口：节点网关（TTS/ASR）请 BFF 停掉图像后端。
+
+    节点角色要求 X-Node-Token（网关与 BFF 同机），单机/中心要求管理员。
+    仅接受本机回环调用；图像忙时拒绝（409），避免打断在途生成。
+    """
+    _internal_node_auth(request)
+    _require_local(request)
+    return _image_release_core()
+
+
+@app.post("/api/image/release")
+def api_image_release(request: Request):
+    """兼容旧路径：仅管理员（中心/单机）本机调用。"""
+    _require_admin(request)
+    _require_local(request)
+    return _image_release_core()
 
 
 @app.get("/api/queue")

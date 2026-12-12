@@ -1,5 +1,13 @@
 ImageHub
 
+2026-12-13  v0.39.43 IMG/TTS/ASR 并发测试修复：
+- 节点 BFF 新增内部接口 /api/internal/image/release（X-Node-Token + 本机回环），
+  tts-multi/asr-multi 全部 BFF 调用携带节点令牌；/api/status 非 200 不再被误判为空闲；
+  修复 ComfyUI 未释放、cosyvoice3 共卡 CUDA OOM；
+- 抽屉域启用写入节点 local_domains（IMG/VID/TTS/ASR）；
+- ComfyUI 后端 b64_json 走 _find_source 回退 /opt/ComfyUI/output，不再 500；
+- ASR 转写资源窗口移入线程池，ASR 已 active 时并发请求复用窗口，不再阻塞事件循环/重复停图像；
+- 修复视频超时分支未定义变量 _hard（NameError）；已部署 50/70/71。
 2026-12-13  v0.39.42 IMG/TTS/ASR 抽屉对齐：
 - IMG 全链路支持 model_enabled（含 flux2klein/nemotron），抽屉新增启用列；
 - TTS qwen 回填/兜底修正（不借其它模型、每卡上限1），卡数固定1，采样率/拼音徽章，breeze 设计能力修正；
