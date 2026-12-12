@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.40"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.41"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -4848,7 +4848,7 @@ def api_internal_video_library(request: Request):
     return {"ok": True, "videos": _video_library_items(500)}
 
 
-@app.delete("/api/internal/video/delete/{video_id}")
+@app.post("/api/internal/video/delete/{video_id}")
 def api_internal_video_delete(video_id: str, request: Request):
     """内部/管理员：删除本机视频（不做 owner 过滤）。"""
     _internal_node_auth(request)
@@ -5612,8 +5612,9 @@ def _server_video_delete_one(sid, vid):
     url = (f"http://{host}:{_agent_port(s)}"
            f"/agent/proxy/5569/api/internal/video/delete/{vid}")
     try:
-        req = urllib.request.Request(url, method="DELETE",
-                                     headers={"X-Agent-Token": tok})
+        req = urllib.request.Request(url, data=b"{}", method="POST",
+                                     headers={"X-Agent-Token": tok,
+                                              "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=15) as r:
             r.read(65536)
         return True
@@ -5754,8 +5755,9 @@ def api_server_video_delete(sid: str, video_id: str, request: Request):
     url = (f"http://{host}:{_agent_port(s)}"
            f"/agent/proxy/5569/api/internal/video/delete/{video_id}")
     try:
-        req = urllib.request.Request(url, method="DELETE",
-                                     headers={"X-Agent-Token": tok})
+        req = urllib.request.Request(url, method="POST", data=b"{}",
+                                     headers={"X-Agent-Token": tok,
+                                              "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=15) as r:
             r.read(65536)
     except urllib.error.HTTPError as e:

@@ -1,5 +1,8 @@
 ImageHub
 
+2026-12-12  v0.39.41 修复管理员删除视频无效（Agent 不支持 DELETE 代理）：
+- 节点内部删除改为 POST /api/internal/video/delete/{id}；
+- 中心单条/批量删除经 Agent 用 POST；清空仍 POST；已部署 50/70/71。
 2026-12-12  v0.39.40 修复单条视频删除代理残留旧路径（安全审查）：
 - 统一走 /api/internal/video/delete/{id}；旧 /api/video/library/all/clear 已不存在；
 - 已部署 50/70/71。
