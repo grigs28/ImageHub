@@ -5688,6 +5688,7 @@ function fillVideoTemplate(){
 }
 
 async function loadVideoLibrary(){
+  if(window.IS_ADMIN) return loadVideoLibraryAdmin();
   const grid = document.getElementById("videolibGrid");
   const status = document.getElementById("videolibStatus");
   if(!grid) return;
@@ -5742,6 +5743,54 @@ async function loadVideoLibrary(){
   }
 }
 
+async function loadVideoLibraryAdmin(){
+  const grid = document.getElementById("videolibGrid");
+  const status = document.getElementById("videolibStatus");
+  if(!grid) return;
+  status.textContent = "加载中…";
+  try{
+    const r = await fetch("/api/servers/videos", {cache:"no-store"});
+    const raw = await r.text();
+    if(!r.ok) throw new Error(raw.slice(0,200));
+    const d = JSON.parse(raw);
+    const groups = (d.servers || []).filter(g => (g.videos || []).length || g.error);
+    const total = groups.reduce((a, g) => a + (g.videos || []).length, 0);
+    status.textContent = `${total} 条视频 · ${groups.length} 台服务器`;
+    if(!groups.length){
+      grid.innerHTML = `<div class="sub" style="padding:20px">还没有视频。</div>`;
+      return;
+    }
+    grid.innerHTML = groups.map(g => {
+      const err = g.error ? `<div class="sub" style="color:#ff9a9a">${esc(g.error)}</div>` : "";
+      const cards = (g.videos || []).map(v => `
+        <div class="panel" style="margin:0;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0">
+          <video controls preload="metadata" playsinline
+                 style="width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#000"
+                 src="${v.url}"></video>
+          <div class="sub" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <span class="tag">${esc(VID_MODEL_NAMES[v.model] || v.model || "tela")}</span>
+            <span>${esc(v.size || "—")}</span>
+            <span>${v.seconds ? Number(v.seconds).toFixed(1) + "s" : "—"}</span>
+            ${v.bytes ? `<span>${(v.bytes / 1048576).toFixed(1)}MB</span>` : ""}
+            <span>${fmtTime(v.created)}</span>
+          </div>
+          <div class="row" style="gap:8px">
+            <a class="mini" href="${v.url}" download>下载</a>
+            <button class="mini" onclick="deleteVideo('${esc(v.id)}','${esc(g.server_id)}')">删除</button>
+          </div>
+        </div>`).join("");
+      return `<div style="grid-column:1/-1;margin-top:10px">
+        <div class="sub" style="font-weight:600;margin-bottom:6px">${esc(g.label || g.server_id)} · ${(g.videos||[]).length} 条</div>
+        ${err}
+        <div class="srv-grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${cards || '<div class="sub">无视频</div>'}</div>
+      </div>`;
+    }).join("");
+  }catch(e){
+    status.textContent = "加载失败";
+    grid.innerHTML = `<div class="sub" style="padding:20px;color:#ff9a9a">${esc(e.message)}</div>`;
+  }
+}
+
 function videolibSelectedIds(){
   return [...document.querySelectorAll(".videolib-sel:checked")].map(b => b.dataset.id);
 }
@@ -5782,10 +5831,13 @@ async function videolibClearAll(){
   }catch(e){ showToast("清空失败：" + e.message, "err"); }
 }
 
-async function deleteVideo(id){
+async function deleteVideo(id, serverId){
   if(!confirm("删除这个视频？")) return;
   try{
-    const r = await fetch(`/api/video/library/${id}`, {method:"DELETE"});
+    const url = serverId
+      ? `/api/servers/${encodeURIComponent(serverId)}/video/${encodeURIComponent(id)}`
+      : `/api/video/library/${id}`;
+    const r = await fetch(url, {method:"DELETE"});
     const raw = await r.text();
     if(!r.ok) throw new Error(raw.slice(0,200));
     loadVideoLibrary();

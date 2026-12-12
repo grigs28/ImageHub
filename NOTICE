@@ -1,5 +1,12 @@
 ImageHub
 
+2026-12-12  v0.39.35 视频 7 天保留 + 50 管理员分服务器视频库：
+- 各节点 BFF（含 50）启动后每天清理一次 OUTPUT_DIR/video 中超过 video_ttl_days（默认7）的
+  mp4/sidecar；0 关闭；
+- 节点新增内部 /api/video/library/all、/api/video/file/{name}、DELETE .../all/{id}；
+- 中心新增管理员 /api/servers/videos（经 Agent 聚合各 VID 节点）与视频内容/删除代理；
+- 管理员视频页按服务器分组显示；普通用户仍走原单节点 owner 过滤；
+- 已部署 50/70/71。
 2026-12-12  v0.39.34 抽屉入库/超时不再用默认值覆盖节点（安全审查）：
 - 只下发实际加载到或用户改过的 api_store/timeout_s；
 - 本机 payload 增加 api_store/timeout_s/video_timeout_s；预填节点生效值；

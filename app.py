@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.34"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.35"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -267,7 +267,7 @@ _DEF_SETTINGS = {"backend": "direct", "gate": False, "clocks": False,
                  "tts_fallback": "", "img_fallback": "",
                  "api_store": {"image": True, "video": True, "voice": True,
                                "asr": True, "ocr": True, "paddleocr": True},
-                 "domain_timeouts": {},
+                 "domain_timeouts": {}, "video_ttl_days": 7,
                  "api_temp_ttl_h": 24, "asr_ttl_h": 168,
                  "vid_tela_instances": 1, "video_timeout_s": 0,
                  "servers": [], "managed_gpus": [],
@@ -4034,6 +4034,45 @@ VIDEO_DIR = os.path.join(OUTPUT_DIR, "video")
 os.makedirs(VIDEO_DIR, exist_ok=True)
 
 
+def _video_retention_once():
+    """删除超过 video_ttl_days（默认 7 天）的视频与 sidecar。"""
+    try:
+        days = int(_settings.get("video_ttl_days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    if days <= 0:
+        return 0
+    cutoff = time.time() - days * 86400
+    removed = 0
+    try:
+        names = os.listdir(VIDEO_DIR)
+    except OSError:
+        return 0
+    for fn in names:
+        if not (fn.endswith(".mp4") or fn.endswith(".json")):
+            continue
+        path = os.path.join(VIDEO_DIR, fn)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _video_retention_loop():
+    time.sleep(60)
+    while True:
+        try:
+            n = _video_retention_once()
+            if n:
+                logger.info("视频保留清理：删除 %s 个过期文件", n)
+        except Exception:
+            logger.exception("视频保留清理失败")
+        time.sleep(86400)
+
+
 def _video_set(job_id, **kw):
     with _VIDEO_JOBS_LOCK:
         job = _VIDEO_JOBS.get(job_id)
@@ -4748,14 +4787,9 @@ def serve_video(filename: str, request: Request,
     return FileResponse(path, media_type="video/mp4")
 
 
-@app.get("/api/video/library")
-def api_video_library(request: Request, apikey: Optional[str] = None,
-                      limit: int = 100):
-    if not _api_authed(apikey, request):
-        raise HTTPException(401, "需要登录或 API Key")
+def _video_library_items(limit=100):
+    """本机视频库列表（不按 owner 过滤；调用方负责权限）。"""
     _video_backfill()
-    admin = _is_admin(request)
-    ident = _video_owner(apikey, request)
     out = []
     try:
         names = [n for n in os.listdir(VIDEO_DIR) if n.endswith(".mp4")]
@@ -4766,8 +4800,6 @@ def api_video_library(request: Request, apikey: Optional[str] = None,
             continue
         meta = _video_read_meta(name)
         if not meta:
-            continue
-        if not admin and meta.get("owner") != ident:
             continue
         out.append({"id": meta.get("id") or name[4:-4],
                     "file": name, "url": f"/video/{name}",
@@ -4781,8 +4813,63 @@ def api_video_library(request: Request, apikey: Optional[str] = None,
                     "created": meta.get("created") or 0,
                     "duration": meta.get("duration")})
     out.sort(key=lambda x: x.get("created") or 0, reverse=True)
-    limit = max(1, min(200, int(limit or 100)))
-    return {"ok": True, "videos": out[:limit]}
+    limit = max(1, min(500, int(limit or 100)))
+    return out[:limit]
+
+
+@app.get("/api/video/library")
+def api_video_library(request: Request, apikey: Optional[str] = None,
+                      limit: int = 100):
+    if not _api_authed(apikey, request):
+        raise HTTPException(401, "需要登录或 API Key")
+    admin = _is_admin(request)
+    ident = _video_owner(apikey, request)
+    out = _video_library_items(limit)
+    if not admin:
+        out = [v for v in _video_library_items(500)
+               if (_video_read_meta(v["file"]) or {}).get("owner") == ident][:max(1, min(200, int(limit or 100)))]
+    return {"ok": True, "videos": out}
+
+
+@app.get("/api/video/library/all")
+def api_video_library_all(request: Request):
+    """内部/管理员：本机全部视频（节点由 node gate 鉴权）。"""
+    if APP_ROLE != "node":
+        _require_admin(request)
+    return {"ok": True, "videos": _video_library_items(500)}
+
+
+@app.delete("/api/video/library/all/{video_id}")
+def api_video_library_all_delete(video_id: str, request: Request):
+    """内部/管理员：删除本机视频（不做 owner 过滤）。"""
+    if APP_ROLE != "node":
+        _require_admin(request)
+    if not re.fullmatch(r"[A-Za-z0-9]{1,64}", video_id or ""):
+        raise HTTPException(400, "video_id 非法")
+    name = f"vid_{video_id}.mp4"
+    path = os.path.join(VIDEO_DIR, name)
+    if not os.path.isfile(path):
+        raise HTTPException(404, "视频不存在")
+    for pth in (path, _video_meta_path(name)):
+        try:
+            os.remove(pth)
+        except OSError:
+            pass
+    return {"ok": True}
+
+
+@app.get("/api/video/file/{filename}")
+def api_video_file(filename: str, request: Request):
+    """内部/管理员：直接读视频文件，不做 owner 过滤。"""
+    if APP_ROLE != "node":
+        _require_admin(request)
+    name = os.path.basename(filename or "")
+    if not name or name != filename or not name.endswith(".mp4"):
+        raise HTTPException(404, "视频不存在")
+    path = os.path.join(VIDEO_DIR, name)
+    if not os.path.isfile(path):
+        raise HTTPException(404, "视频不存在")
+    return FileResponse(path, media_type="video/mp4", filename=name)
 
 
 @app.delete("/api/video/library/{video_id}")
@@ -5412,6 +5499,123 @@ def api_server_config(sid: str, request: Request):
                         "applied_at": d.get("applied_at") or 0,
                         "pending_restart": d.get("pending_restart") or [],
                         "last_error": d.get("last_error") or ""}}
+
+
+@app.get("/api/servers/videos")
+def api_servers_videos(request: Request):
+    """管理员：聚合各节点视频库，按服务器分组。"""
+    _require_admin(request)
+    groups = []
+    if _local_domain_on("VID"):
+        groups.append({"server_id": "local",
+                       "label": _settings.get("local_label") or "本机",
+                       "videos": _video_library_items(500)})
+    for s in _servers_cfg():
+        if not isinstance(s, dict) or not s.get("enabled", True):
+            continue
+        dom = (s.get("domains") or {}).get("VID") or {}
+        if not dom.get("enabled", False):
+            continue
+        sid = str(s.get("id") or "")
+        tok = str(_agent_plain_tokens().get(sid) or "")
+        host = _agent_host(s)
+        item = {"server_id": sid, "label": s.get("label") or sid,
+                "videos": [], "error": ""}
+        if not tok or not host:
+            item["error"] = "缺少 Agent 令牌或地址"
+            groups.append(item)
+            continue
+        url = (f"http://{host}:{_agent_port(s)}"
+               "/agent/proxy/5569/api/video/library/all")
+        try:
+            d = _agent_get_json(url, tok, timeout=8)
+            vids = d.get("videos") or []
+            for v in vids:
+                if not isinstance(v, dict):
+                    continue
+                v["server_id"] = sid
+                v["url"] = f"/api/servers/{sid}/video/{v.get('file') or ''}"
+                item["videos"].append(v)
+        except urllib.error.HTTPError as e:
+            item["error"] = f"HTTP {e.code}"
+        except Exception as e:
+            item["error"] = str(e)[:120]
+        groups.append(item)
+    return {"ok": True, "servers": groups}
+
+
+@app.get("/api/servers/{sid}/video/{name}")
+def api_server_video(sid: str, name: str, request: Request):
+    """管理员：经节点代理读取视频内容。"""
+    _require_admin(request)
+    nm = os.path.basename(name or "")
+    if not nm or nm != name or not re.fullmatch(r"vid_[A-Za-z0-9]+\.mp4", nm):
+        raise HTTPException(404, "视频不存在")
+    if sid == "local":
+        path = os.path.join(VIDEO_DIR, nm)
+        if not os.path.isfile(path):
+            raise HTTPException(404, "视频不存在")
+        return FileResponse(path, media_type="video/mp4", filename=nm)
+    s = _server_cfg_by_id(sid)
+    if not s:
+        raise HTTPException(404, "服务器不存在")
+    tok = str(_agent_plain_tokens().get(sid) or "")
+    host = _agent_host(s)
+    if not tok or not host:
+        raise HTTPException(503, "缺少 Agent 令牌或地址")
+    url = (f"http://{host}:{_agent_port(s)}"
+           f"/agent/proxy/5569/api/video/file/{nm}")
+    try:
+        req = urllib.request.Request(url, headers={"X-Agent-Token": tok})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            body = r.read(512 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as e:
+        raise HTTPException(404 if e.code == 404 else 502,
+                            f"节点视频接口 HTTP {e.code}")
+    except Exception as e:
+        raise HTTPException(502, f"代理视频失败：{str(e)[:120]}")
+    if len(body) > 512 * 1024 * 1024:
+        raise HTTPException(413, "视频过大")
+    return Response(content=body, media_type="video/mp4",
+                    headers={"Content-Disposition": f'inline; filename="{nm}"'})
+
+
+@app.delete("/api/servers/{sid}/video/{video_id}")
+def api_server_video_delete(sid: str, video_id: str, request: Request):
+    _require_admin(request)
+    if not re.fullmatch(r"[A-Za-z0-9]{1,64}", video_id or ""):
+        raise HTTPException(400, "video_id 非法")
+    if sid == "local":
+        name = f"vid_{video_id}.mp4"
+        path = os.path.join(VIDEO_DIR, name)
+        if not os.path.isfile(path):
+            raise HTTPException(404, "视频不存在")
+        for pth in (path, _video_meta_path(name)):
+            try:
+                os.remove(pth)
+            except OSError:
+                pass
+        return {"ok": True}
+    s = _server_cfg_by_id(sid)
+    if not s:
+        raise HTTPException(404, "服务器不存在")
+    tok = str(_agent_plain_tokens().get(sid) or "")
+    host = _agent_host(s)
+    if not tok or not host:
+        raise HTTPException(503, "缺少 Agent 令牌或地址")
+    url = (f"http://{host}:{_agent_port(s)}"
+           f"/agent/proxy/5569/api/video/library/all/{video_id}")
+    try:
+        req = urllib.request.Request(url, method="DELETE",
+                                     headers={"X-Agent-Token": tok})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read(65536)
+    except urllib.error.HTTPError as e:
+        raise HTTPException(404 if e.code == 404 else 502,
+                            f"节点删除失败 HTTP {e.code}")
+    except Exception as e:
+        raise HTTPException(502, f"代理删除失败：{str(e)[:120]}")
+    return {"ok": True}
 
 
 @app.post("/api/servers")
@@ -7930,6 +8134,12 @@ def _adopt_tts_service():
         _tts_adopt()
     except Exception:
         pass
+
+
+@app.on_event("startup")
+def _video_retention_start():
+    threading.Thread(target=_video_retention_loop, daemon=True,
+                     name="video-retention").start()
 
 
 @app.on_event("startup")
