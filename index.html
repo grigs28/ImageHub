@@ -2511,33 +2511,33 @@ const SRV_HIST = {
   k6:     {gpus: [1],    workers: 1, conc: 1},
 };
 const SRV_TIPS = {
-  qwen: "Qwen-Image：中文/通用文生图，直连 diffusers。",
-  flux2klein: "FLUX.2 Klein 4B：ComfyUI-only，4 步蒸馏，速度最快，英文/写实强。",
-  nemotron: "Nemotron-30B-A3B：ComfyUI-only，自回归 30B/3B W4A8，写实/长提示词强。",
-  zimage: "Z-Image-Turbo：速度快、英文/写实强。",
-  edit: "Qwen-Image-Edit：图像编辑。",
-  h3: "H3 视频/图像引擎（与 ComfyUI 共用端口）。",
-  h3t: "H3 Tela 视频实例。",
-  h3v: "Tela 视频：每实例独占 1 卡，可开 1~2 实例。",
-  h3ray: "Raylight 视频：单实例必须正好 2 卡。",
-  "qwen3-tts": "Qwen3-TTS：预设/设计/克隆三合一，24kHz。",
-  cosyvoice3: "CosyVoice3：0.5B，方言/文字设计音色，24kHz。",
-  indextts2: "IndexTTS2：情绪/风格控制，24kHz。",
-  "indextts2-5": "IndexTTS2.5：0.8B，22.05kHz。",
-  "breeze-tts": "Breeze TTS：设计/克隆/方向，24kHz。",
-  "fish-s2-pro": "Fish S2 Pro：44.1kHz，行内标签。",
-  "gpt-sovits": "GPT-SoVITS V5：48kHz，同音字发音。",
-  moss: "MOSS：IMG 为图像模型；TTS 为 MOSS-TTS 1.7B。",
-  "moss-vg": "MOSS VoiceGenerator：文字描述设计音色。",
-  k6: "Kandinsky 6 Lite：代码固定 GPU1、单实例 1 worker，不可调度修改。",
-  moss15: "MOSS-TTS v1.5：audio.cpp，48kHz 单文件包。",
-  "moss15-8b": "MOSS-TTS v1.5 8B：audio.cpp，q8_0。",
-  voxcpm2: "VoxCPM2：2B，48kHz，设计/克隆/风格。",
-  "qwen3-asr-1.7b": "Qwen3-ASR 1.7B：30 语言 + 22 方言。",
-  "paraformer-zh": "Paraformer-zh：中文流式/长音频，轻量。",
-  "sensevoice-small": "SenseVoice-Small：短音频、情绪/事件。",
-  "whisper-large-v3-turbo": "Whisper large-v3-turbo：99 语言。",
-  "granite-speech-4.1-2b": "Granite Speech 4.1 2B：英语高精度/翻译。",
+  qwen: "Qwen-Image 2.1 Turbo：双卡 split，单实例约 18GB。建议勾 2 张卡；1536/2048 依赖 VAE tiling。",
+  flux2klein: "FLUX.2 Klein 4B：ComfyUI-only（GPU0/1），4 步蒸馏，速度最快，英文/写实强；预热=启动 ComfyUI。",
+  nemotron: "Nemotron-30B-A3B：ComfyUI-only（GPU0/1），自回归 30B/3B W4A8，写实/长提示词强；预热=启动 ComfyUI。",
+  zimage: "Z-Image Turbo：单卡运行，轻量快速。",
+  moss: "MOSS-Image SFT：双卡 split（MOSS_SPLIT=1）；TTS 页同名模型为 MOSS-TTS 1.7B。",
+  edit: "Qwen-Image-Edit：双卡 split（EDIT_MODE=split），图片编辑。",
+  h3: "sd.cpp sd-server：单卡，与 ComfyUI 同端口（5568）互斥。",
+  h3t: "Tela C++/CUDA INT4：GPU1 单卡，显存约 13G；用于与 sd.cpp h3 对比。",
+  h3v: "Tela 视频：每实例独占 1 卡，可开 1~2 实例；worker 固定 1。",
+  h3ray: "Raylight 双卡 USP：必须选正好 2 张卡；一个进程占两张卡，worker 固定 1。",
+  "qwen3-tts": "Qwen3-TTS：预设/设计/克隆三合一，单实例 12~18GB，24k 卡最多 1 个 worker、48G 卡 2 个。",
+  cosyvoice3: "CosyVoice3：0.5B，单实例约 3.9GB，RTF 0.37，支持方言与文字设计音色；1 卡（24G）最多 5 个 worker。",
+  indextts2: "IndexTTS2：1.5B，单实例约 8.1GB，情感/时长控制强；1 卡（24G）最多 2 个 worker。",
+  "indextts2-5": "IndexTTS-2.5：0.8B，中英日西阿，情绪/语速控制，RTF 约 0.2；1 卡最多 2 个 worker。",
+  "breeze-tts": "Breeze TTS 2：3B，中英；无参考音色设计/克隆/方向，支持行内发声标签；eager 约 7.7G，1 卡最多 2 个 worker。权重非商用。",
+  "fish-s2-pro": "Fish Audio S2 Pro：4.56B，80+ 语言；克隆 + 行内 [tag] 情绪控制，流式；至少 24G 显存、每卡 1 个 worker。权重非商用。",
+  "gpt-sovits": "GPT-SoVITS V5：5 秒零样本克隆，中英日韩粤；参考音频 3~10 秒；MIT；单实例约 2.5G，1 卡最多 3 个 worker。",
+  voxcpm2: "VoxCPM2：2B，48kHz；30 语言 + 9 种中文方言；音色设计/克隆/风格；Apache-2.0；单实例约 8G，1 卡最多 2 个 worker。",
+  "moss-vg": "MOSS-VG：VoiceGenerator 1.7B，文字描述生成音色（无需参考音频），约 22GB，与 MOSS-TTS 互斥。",
+  k6: "Kandinsky 6 Lite 3B：10 步蒸馏，5 秒 + 44kHz 音频；每实例独占 1 卡，可选 1~4 张卡。",
+  moss15: "MOSS-TTS v1.5 4B GGUF bf16：48kHz 立体声、31 语言；显存约 20G；每卡固定 1 个 worker，勾 N 张卡＝N 个实例。",
+  "moss15-8b": "MOSS-TTS v1.5 8B GGUF q8_0：中英克隆，实测 13.2G、RTF 0.32；每卡固定 1 个 worker。",
+  "qwen3-asr-1.7b": "Qwen3-ASR 1.7B：30 语言 + 22 中文方言，Apache-2.0；实测约 4.5G，1 卡最多 4 个 worker。",
+  "paraformer-zh": "Paraformer-zh 220M：中文流式/长音频，RTF 约 0.025；约 1~2G，1 卡最多 16 个 worker。",
+  "sensevoice-small": "SenseVoice-Small 234M：短音频、情绪/事件检测；约 1~2G，1 卡最多 16 个 worker。",
+  "whisper-large-v3-turbo": "Whisper large-v3-turbo：99 语言，MIT；约 3~4G，1 卡最多 10 个 worker。",
+  "granite-speech-4.1-2b": "Granite Speech 4.1 2B：英语高精度/翻译，Apache-2.0；约 4~6G，1 卡最多 4 个 worker。",
 };
 let SRV_DRW = null;
 
@@ -2610,6 +2610,7 @@ function srvDrawerOpen(s){
         per,
         synthetic,
         fromCenter: hasCfg,
+        enabled: (k === "TTS" || k === "ASR") ? useG.length > 0 : undefined,
         workers: w,
         cards: Math.max(1, Math.min(16, Number(cfg.cards) || needCards)),
         concurrency: (k === "IMG")
@@ -2658,6 +2659,7 @@ function srvDrawerOpen(s){
              models, ttsWorkers, fallback, apiStore, apiStoreFromCenter,
              modelEnabled, modelEnabledFromCenter,
              timeouts, timeoutsFromCenter, retentions, retentionsFromCenter,
+             asrAvail: {},
              tab: null,
              prevFocus: document.activeElement};
 
@@ -2691,6 +2693,7 @@ function srvDrawerOpen(s){
   srvDrawerTabs();
   srvDrawerRenderPane();
   if(!s.local) srvDrawerPrefill(s.id);
+  if(!s.local) srvDrawerAvail(s.id);
 
   const dr = document.getElementById("srvDrawer");
   const mask = document.getElementById("srvDrawerMask");
@@ -2769,6 +2772,7 @@ function srvDrawerMergeEffective(d){
         ? Math.max(SRV_NEED[m] || 1, gs.length || 1) : 1;
       SRV_DRW.models[k][m] = {gpus: gs, per, workers: w,
         synthetic: false, fromCenter: false,
+        enabled: (k === "TTS" || k === "ASR") ? gs.length > 0 : undefined,
         cards: Math.max(1, Math.min(16, Number(cfg.cards) || needCards)),
         concurrency: conc};
     });
@@ -2861,6 +2865,18 @@ async function srvDrawerPrefill(id){
       st.textContent = "未能读取节点当前配置";
   }
 }
+async function srvDrawerAvail(id){
+  const drw = SRV_DRW;
+  if(!drw || drw.isLocal) return;
+  try{
+    const r = await fetch(`/api/servers/${encodeURIComponent(id)}/availability`,
+                          {cache: "no-store"});
+    const d = await r.json().catch(() => ({}));
+    if(SRV_DRW !== drw || SRV_DRW.id !== id) return;
+    SRV_DRW.asrAvail = (d && d.asr) || {};
+    if(SRV_DRW.tab === "ASR") srvDrawerRenderPane();
+  }catch(e){ /* 可用性只影响展示，失败不阻塞编辑 */ }
+}
 function srvDrawerClose(){
   const dr = document.getElementById("srvDrawer");
   const mask = document.getElementById("srvDrawerMask");
@@ -2949,6 +2965,10 @@ function srvDrawerRenderPane(){
         <td style="text-align:center"><input type="radio" disabled
           title="ComfyUI-only 模型不作为兜底"></td>
         <td style="text-align:center;color:var(--muted)">—</td>
+        <td style="text-align:center">${SRV_DRW.isLocal ? "—"
+          : `<button class="mini" onclick="srvDrawerPreload('IMG','${m}')"
+               ${(SRV_DRW.modelEnabled.IMG || {})[m] === false ? "disabled" : ""}
+               title="启动 ComfyUI 并加载该模型">预热</button>`}</td>
         <td style="text-align:center"><span data-tip="${esc(SRV_TIPS[m] || "")}"
           style="color:#a9b3c6;cursor:help">ⓘ</span></td></tr>`;
     }
@@ -2979,13 +2999,23 @@ function srvDrawerRenderPane(){
       ? `<input type="checkbox" ${SRV_DESIGN.has(m) ? "checked" : ""} onclick="return false"
            style="cursor:default" title="${SRV_DESIGN.has(m) ? "支持设计音色" : "无设计能力，设计请求走兜底模型"}">`
       : "—";
-    return `<tr data-drvrow="${k}|${m}" class="${SRV_DRW.dirty[k] ? "srv-dirty" : ""}">
-      ${k === "IMG" ? `<td style="text-align:center"><input type="checkbox" data-drven="${k}|${m}"
-        ${(SRV_DRW.modelEnabled.IMG || {})[m] !== false ? "checked" : ""}
+    const avail = (k !== "ASR") || ((SRV_DRW.asrAvail || {})[m] !== false);
+    const rowEnabled = (k === "TTS" || k === "ASR") ? (cfg.enabled !== false) : true;
+    const badge = k === "ASR"
+      ? `<span style="margin-left:6px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px;font-weight:600">ASR</span>`
+      : k === "VID"
+      ? `<span style="margin-left:6px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px;font-weight:600">VID</span>`
+      : "";
+    return `<tr data-drvrow="${k}|${m}" class="${SRV_DRW.dirty[k] ? "srv-dirty" : ""}${avail ? "" : " srv-unavail"}"
+      ${avail ? "" : 'style="opacity:.72"'}>
+      ${(k === "IMG" || k === "TTS" || k === "ASR") ? `<td style="text-align:center"><input type="checkbox" data-drven="${k}|${m}"
+        ${(k === "IMG" ? ((SRV_DRW.modelEnabled.IMG || {})[m] !== false)
+                        : rowEnabled) ? "checked" : ""}
         onchange="srvDrawerEnabled(this)" title="模型启用"></td>` : ""}
-      <td style="padding:6px 10px"><b>${esc(m)}</b>${SRV_SR[m]
+      <td style="padding:6px 10px"><b>${esc(m)}</b>${badge}${SRV_SR[m]
         ? `<span style="margin-left:6px;color:#9fb6ff;font-size:12px">${SRV_SR[m]}</span>` : ""}${SRV_PRON.has(m)
-        ? `<span style="margin-left:4px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px">拼</span>` : ""}<div class="sub">${SRV_HIST[m]
+        ? `<span style="margin-left:4px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px">拼</span>` : ""}${avail ? ""
+        : '<span style="margin-left:6px;color:var(--muted);font-size:12px">待接入</span>'}<div class="sub">${SRV_HIST[m]
         ? `历史：GPU${SRV_HIST[m].gpus.join("/")} · ${SRV_HIST[m].workers} worker/卡 · 并发${SRV_HIST[m].conc}`
         : `每卡 worker ≤ ${max}`}</div></td>
       ${gcells}
@@ -3000,6 +3030,10 @@ function srvDrawerRenderPane(){
         data-drvfb="${k}|${m}" ${fb === m ? "checked" : ""} onchange="srvDrawerFallback(this)"
         title="该域兜底模型"></td>
       <td style="text-align:center">${design}</td>
+      ${SRV_DRW.isLocal ? "" : `<td style="text-align:center"><button class="mini"
+        onclick="srvDrawerPreload('${k}','${esc(m)}')"
+        ${(!avail || !rowEnabled) ? "disabled" : ""}
+        title="${avail ? `启动并加载 ${m}` : "该模型当前不可用"}">预热</button></td>`}
       <td style="text-align:center"><span data-tip="${esc(SRV_TIPS[m] || "")}"
         style="color:#a9b3c6;cursor:help">ⓘ</span></td></tr>`;
   }).join("");
@@ -3028,7 +3062,7 @@ function srvDrawerRenderPane(){
   const apiHtml = headBits.length
     ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:18px;margin-bottom:6px">${headBits.join("")}</div>`
     : "";
-  box.innerHTML = `${apiHtml}<div class="sub" style="margin-bottom:6px">${k}：GPU 列填该卡 worker 数（0=不用），并发=各卡之和（TTS/ASR 可单独调整）；去掉预热。</div>
+  box.innerHTML = `${apiHtml}<div class="sub" style="margin-bottom:6px">${k}：GPU 列填该卡 worker 数（0=不用），并发=各卡之和（TTS/ASR 可单独调整）。${SRV_DRW.isLocal ? "" : "「预热」经中心 Agent 在节点加载模型。"}</div>
     ${(k === "IMG" || k === "TTS" || k === "ASR")
       ? `<div class="sub" style="margin-bottom:6px">兜底：
            <label class="srv-gchk"><input type="radio" name="drvFb_${k}" value=""
@@ -3036,8 +3070,8 @@ function srvDrawerRenderPane(){
              onchange="srvDrawerFallback(this)" title="无兜底"> 无</label></div>`
       : ""}
     <div style="overflow-x:auto"><table class="srv-sched"><thead><tr>
-      ${k === "IMG" ? "<th>启用</th>" : ""}<th>模型</th>${gpus.map(g => `<th title="GPU${g}"><span data-tip="GPU${g}">GPU${g}</span></th>`).join("")}
-      <th>卡数</th><th>并发</th><th>兜底</th><th>设计</th><th>ⓘ</th>
+      ${(k === "IMG" || k === "TTS" || k === "ASR") ? "<th>启用</th>" : ""}<th>模型</th>${gpus.map(g => `<th title="GPU${g}"><span data-tip="GPU${g}">GPU${g}</span></th>`).join("")}
+      <th>卡数</th><th>并发</th><th>兜底</th><th>设计</th>${SRV_DRW.isLocal ? "" : "<th>预热</th>"}<th>ⓘ</th>
     </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function srvDrawerGpuNum(inp){
@@ -3066,6 +3100,7 @@ function srvDrawerGpuNum(inp){
     const cards = Math.max(1, Number(cfg.cards) || SRV_NEED[m] || cfg.gpus.length);
     cfg.concurrency = Math.max(1, Math.floor(sumW / Math.max(1, cards)));
   }
+  if(k === "TTS" || k === "ASR") cfg.enabled = cfg.gpus.length > 0;
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
   srvDrawerRenderPane();
@@ -3115,11 +3150,31 @@ function srvDrawerEnabled(inp){
   if(!SRV_DRW) return;
   const p = (inp.dataset.drven || "").split("|");
   const k = p[0], m = p[1];
-  if(!SRV_DRW.modelEnabled[k]) SRV_DRW.modelEnabled[k] = {};
-  SRV_DRW.modelEnabled[k][m] = !!inp.checked;
-  SRV_DRW.modelEnabledFromCenter[k] = true;
+  if(k === "TTS" || k === "ASR"){
+    const cfg = ((SRV_DRW.models[k] || {})[m]);
+    if(!cfg) return;
+    cfg.synthetic = false;
+    cfg.enabled = !!inp.checked;
+    if(!cfg.enabled){
+      cfg.per = {};
+      cfg.gpus = [];
+      cfg.workers = 1;
+    } else if(!Object.keys(cfg.per || {}).length){
+      const g = SRV_DRW.gpus[0];
+      if(g !== undefined){
+        cfg.per = {[String(g)]: 1};
+        cfg.gpus = [g];
+        cfg.workers = 1;
+      }
+    }
+  } else {
+    if(!SRV_DRW.modelEnabled[k]) SRV_DRW.modelEnabled[k] = {};
+    SRV_DRW.modelEnabled[k][m] = !!inp.checked;
+    SRV_DRW.modelEnabledFromCenter[k] = true;
+  }
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
+  srvDrawerRenderPane();
 }
 function srvDrawerRetention(inp){
   if(!SRV_DRW) return;
@@ -3244,6 +3299,26 @@ function srvDrawerValidate(body){
     }
   }
   return "";
+}
+async function srvDrawerPreload(domain, model){
+  if(!SRV_DRW || SRV_DRW.isLocal) return;
+  const st = document.getElementById("srvDrvStatus");
+  if(st) st.textContent = `预热 ${model} 中…（冷加载可能需要数分钟）`;
+  try{
+    const r = await fetch(`/api/servers/${encodeURIComponent(SRV_DRW.id)}/preload`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({domain, model}),
+    });
+    const raw = await r.text();
+    let d = {};
+    try{ d = JSON.parse(raw); }catch(e){}
+    if(!r.ok) throw new Error(d.detail || raw.slice(0, 150) || ("HTTP " + r.status));
+    if(st) st.textContent = `${model} 已开始预热`;
+    showToast(`已开始预热 ${model}`, "ok");
+  }catch(e){
+    if(st) st.textContent = `预热失败：${e.message}`;
+    showToast("预热失败：" + e.message, "err");
+  }
 }
 function srvDrawerSyncInputs(){
   if(!SRV_DRW) return;
@@ -3623,7 +3698,7 @@ function renderModelTable(d){
     }
     const sel = (cfg.gpus && cfg.gpus.length) ? cfg.gpus.map(Number) : (need === 2 ? [0,1] : [0]);
     const conc = parseInt(mc[m]) || 1;
-    html += `<tr data-domain="IMG" data-grp="img" data-model="${m}" style="border-top:1px solid #2d3445">
+    html += `<tr data-domain="IMG" data-grp="img" data-model="${m}" data-wm="${encodeURIComponent(JSON.stringify(cfg.workers_map || null))}" data-wmg="${encodeURIComponent(JSON.stringify((cfg.gpus || []).map(Number)))}" data-wmw="${Number(cfg.workers) || 1}" style="border-top:1px solid #2d3445">
       <td style="text-align:center"><input type="checkbox" class="mEn" data-grp="img" data-model="${m}" ${(d.model_enabled || {})[m] !== false ? "checked" : ""}></td>
       <td style="padding:6px 10px">${name}<input type="hidden" class="mConc" value="${conc}"></td>${gpuCells("img", m, sel)}
       <td style="text-align:center"><input type="number" class="mCards" min="1" max="${gpuIdxs.length}" value="${need}" style="width:52px"></td>
@@ -3696,7 +3771,7 @@ function renderModelTable(d){
       k = k > 0 ? k : 1;
       k = locked ? 1 : Math.max(1, Math.min(cap, k));
       const total = sel.length * k;
-      html += `<tr data-domain="TTS" data-grp="tts" data-model="${m}" style="border-top:1px solid #2d3445">
+      html += `<tr data-domain="TTS" data-grp="tts" data-model="${m}" data-wm="${encodeURIComponent(JSON.stringify(cfg.workers_map || null))}" data-wmg="${encodeURIComponent(JSON.stringify((cfg.gpus || []).map(Number)))}" data-wmw="${Number(cfg.workers) || 1}" style="border-top:1px solid #2d3445">
         <td style="text-align:center"><input type="checkbox" class="mEn" data-grp="tts" data-model="${m}" ${(cfg.gpus || []).length > 0 ? "checked" : ""}></td>
         <td style="padding:6px 10px">${name}${srBadge(sr)}${pronBadge(m)}</td>${gpuCells("tts", m, sel)}
         <td style="text-align:center;color:var(--muted)" title="TTS 卡数固定 1">1</td>
@@ -3719,7 +3794,7 @@ function renderModelTable(d){
     k = k > 0 ? k : 1;
     k = Math.max(1, Math.min(cap, k));
     const total = sel.length * k;
-    html += `<tr data-domain="ASR" data-grp="asr" data-model="${m}" style="border-top:1px solid #2d3445${available ? "" : ";opacity:.72"}">
+    html += `<tr data-domain="ASR" data-grp="asr" data-model="${m}" data-wm="${encodeURIComponent(JSON.stringify(cfg.workers_map || null))}" data-wmg="${encodeURIComponent(JSON.stringify((cfg.gpus || []).map(Number)))}" data-wmw="${Number(cfg.workers) || 1}" style="border-top:1px solid #2d3445${available ? "" : ";opacity:.72"}">
       <td style="text-align:center"><input type="checkbox" class="mEn" data-grp="asr" data-model="${m}" ${(cfg.gpus || []).length > 0 ? "checked" : ""}></td>
       <td style="padding:6px 10px">${name}${asrBadge}${available ? "" : '<span style="margin-left:6px;color:var(--muted);font-size:12px">待接入</span>'}</td>${gpuCells("asr", m, sel)}
       <td style="text-align:center;color:var(--muted)" title="ASR 卡数固定 1">1</td>
@@ -3836,6 +3911,21 @@ function preloadSelected(){
 async function saveSettings(){
   const vidErr = vidGpuConfigError();
   if(vidErr){ showToast(vidErr, "err"); return; }
+  // 本机表只显示一个「每卡 worker」值；若用户没改 GPU 选择与 worker，
+  // 原样保留中心下发的 workers_map，避免一次保存把分卡配置拍平。
+  const keepWmap = (tr, gpus, workers) => {
+    if(!tr || !tr.dataset || !tr.dataset.wm) return null;
+    let wm = null, og = [];
+    try{
+      wm = JSON.parse(decodeURIComponent(tr.dataset.wm));
+      og = JSON.parse(decodeURIComponent(tr.dataset.wmg || "[]"));
+    }catch(e){ return null; }
+    if(!wm || typeof wm !== "object") return null;
+    if(!Array.isArray(og) || og.length !== gpus.length) return null;
+    if(og.some(g => !gpus.includes(Number(g)))) return null;
+    if(Number(tr.dataset.wmw) !== Number(workers)) return null;
+    return wm;
+  };
   const imgModels = {}, ttsModels = {}, asrModels = {}, ttsGpuWorkers = {}, modelConcurrency = {};
   let qwenGpus = [];
   document.querySelectorAll("#modelTable tbody tr[data-grp='img']").forEach(tr => {
@@ -3845,7 +3935,11 @@ async function saveSettings(){
     const workers = Math.max(1, parseInt((tr.querySelector(".mWorker") || {}).value) || 1);
     const conc = Math.max(1, parseInt((tr.querySelector(".mConc") || {}).value) || 1);
     modelConcurrency[m] = conc;
-    if(gpus.length) imgModels[m] = {gpus, cards, workers};
+    if(gpus.length){
+      imgModels[m] = {gpus, cards, workers};
+      const wm = keepWmap(tr, gpus, workers);
+      if(wm) imgModels[m].workers_map = wm;
+    }
   });
   document.querySelectorAll("#modelTable tbody tr[data-grp='tts']").forEach(tr => {
     const m = tr.dataset.model;
@@ -3865,6 +3959,8 @@ async function saveSettings(){
     if(total > 64){ showToast(`${m}: 实例总数 ${total} 超过 64`, "err"); return; }
     // 卡数固定 1；workers 存「每卡 worker 数」，网关按 卡数×每卡 worker 生成实例
     ttsModels[m] = {gpus, cards: 1, workers: perCard, concurrency: total};
+    const wm = keepWmap(tr, gpus, perCard);
+    if(wm) ttsModels[m].workers_map = wm;
     if(m === "qwen3-tts"){
       qwenGpus = gpus;
       gpus.forEach(g => ttsGpuWorkers[g] = perCard);
@@ -3885,6 +3981,8 @@ async function saveSettings(){
     const total = gpus.length * perCard;
     if(total > 64){ showToast(`${m}: 实例总数 ${total} 超过 64`, "err"); return; }
     asrModels[m] = {gpus, cards: 1, workers: perCard, concurrency: total};
+    const wm = keepWmap(tr, gpus, perCard);
+    if(wm) asrModels[m].workers_map = wm;
   });
   if(!Object.keys(ttsGpuWorkers).length) ttsGpuWorkers[0] = 1;
   const body = {

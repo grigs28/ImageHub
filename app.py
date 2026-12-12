@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.43"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.44"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -1089,7 +1089,8 @@ def _forward_auth_ok(request, body):
 
 _NODE_ALLOW_EXACT = ("/api/status", "/api/models", "/api/queue", "/api/gpu",
                      "/api/version", "/api/compare", "/api/edit",
-                     "/api/config/status", "/api/internal/image/release")
+                     "/api/config/status", "/api/internal/image/release",
+                     "/api/internal/preload")
 _NODE_ALLOW_PREFIX = ("/v1/", "/api/design/", "/api/video/", "/api/tts/",
                       "/api/asr/", "/api/history", "/api/jobs/", "/image/",
                       "/thumb/", "/api/internal/video/")
@@ -8408,10 +8409,7 @@ def _preload_model_async(model_key):
     threading.Thread(target=run, daemon=True).start()
 
 
-@app.post("/api/tts/preload")
-def api_tts_preload(req: dict, request: Request):
-    _require_admin(request)
-    model = (req or {}).get("model")
+def _do_preload_tts(model):
     if model not in TTS_CFG_MODELS:
         raise HTTPException(400, f"模型不存在: {model}")
     gw = os.environ.get("TTS_GATEWAY_URL", "http://127.0.0.1:5576")
@@ -8442,10 +8440,13 @@ def api_tts_preload(req: dict, request: Request):
         _tts_lease_put(tok)
 
 
-@app.post("/api/models/preload")
-def api_preload(req: dict, request: Request):
+@app.post("/api/tts/preload")
+def api_tts_preload(req: dict, request: Request):
     _require_admin(request)
-    model = (req or {}).get("model")
+    return _do_preload_tts((req or {}).get("model"))
+
+
+def _do_preload_model(model):
     if model not in MODELS:
         raise HTTPException(400, f"模型不存在: {model}")
     if not _model_enabled(model):
@@ -8460,6 +8461,12 @@ def api_preload(req: dict, request: Request):
             raise HTTPException(409, f"权重缺失: {p}")
     _preload_model_async(model)
     return {"ok": True, "model": model}
+
+
+@app.post("/api/models/preload")
+def api_preload(req: dict, request: Request):
+    _require_admin(request)
+    return _do_preload_model((req or {}).get("model"))
 
 
 @app.on_event("startup")
@@ -10755,10 +10762,8 @@ def api_asr_models():
     return data
 
 
-@app.post("/api/asr/preload")
-def api_asr_preload(req: dict, request: Request):
-    _require_admin(request)
-    model = (req.get("model") or "").strip()
+def _do_preload_asr(model):
+    model = (model or "").strip()
     if model not in ASR_CFG_MODELS:
         raise HTTPException(400, "未知 ASR 模型")
     with _asr_resource_session():
@@ -10776,6 +10781,31 @@ def api_asr_preload(req: dict, request: Request):
                                 e.read().decode("utf-8", "ignore")[:300])
         except Exception:
             raise HTTPException(503, "ASR 网关不可达")
+
+
+@app.post("/api/asr/preload")
+def api_asr_preload(req: dict, request: Request):
+    _require_admin(request)
+    return _do_preload_asr((req or {}).get("model"))
+
+
+@app.post("/api/internal/preload")
+def api_internal_preload(req: dict, request: Request):
+    """内部接口：中心经 Agent 请求节点预热指定域的模型。
+
+    节点角色要求 X-Node-Token；单机/中心要求管理员。与 UI 的
+    「预热」按钮共用同一套实现，避免中心重复维护调度逻辑。
+    """
+    _internal_node_auth(request)
+    dom = str((req or {}).get("domain") or "").strip().upper()
+    model = str((req or {}).get("model") or "").strip()
+    if dom in ("IMG", "VID"):
+        return _do_preload_model(model)
+    if dom == "TTS":
+        return _do_preload_tts(model)
+    if dom == "ASR":
+        return _do_preload_asr(model)
+    raise HTTPException(400, "domain 必须是 IMG/VID/TTS/ASR")
 
 
 def _asr_transcribe_blocking(model, language, prompt, response_format,
@@ -11182,6 +11212,88 @@ def api_image_release(request: Request):
     _require_admin(request)
     _require_local(request)
     return _image_release_core()
+
+
+@app.post("/api/servers/{sid}/preload")
+def api_server_preload(sid: str, req: dict, request: Request):
+    """管理员：为某台服务器的指定域预热模型（经 Agent 到节点内部接口）。"""
+    _require_admin(request)
+    dom = str((req or {}).get("domain") or "").strip().upper()
+    model = str((req or {}).get("model") or "").strip()
+    if dom not in ("IMG", "VID", "TTS", "ASR"):
+        raise HTTPException(400, "domain 必须是 IMG/VID/TTS/ASR")
+    if sid == "local":
+        if dom in ("IMG", "VID"):
+            return _do_preload_model(model)
+        if dom == "TTS":
+            return _do_preload_tts(model)
+        return _do_preload_asr(model)
+    s = _server_cfg_by_id(sid)
+    if not s:
+        raise HTTPException(404, "服务器不存在")
+    tok = str(_agent_plain_tokens().get(sid) or "")
+    host = _agent_host(s)
+    if not tok or not host:
+        raise HTTPException(503, "缺少 Agent 令牌或地址")
+    url = (f"http://{host}:{_agent_port(s)}"
+           "/agent/proxy/5569/api/internal/preload")
+    body = json.dumps({"domain": dom, "model": model}).encode()
+    try:
+        rq = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"X-Agent-Token": tok, "Content-Type": "application/json"})
+        with urllib.request.urlopen(rq, timeout=1800) as r:
+            raw = r.read(65536)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "ignore")[:300]
+        raise HTTPException(502 if e.code >= 500 else e.code,
+                            f"节点预热失败 HTTP {e.code}: {detail}")
+    except Exception as e:
+        raise HTTPException(502, f"代理预热失败：{str(e)[:200]}")
+    try:
+        out = json.loads(raw.decode("utf-8") or "{}")
+    except Exception:
+        out = {}
+    if not isinstance(out, dict):
+        out = {}
+    out.setdefault("ok", True)
+    return out
+
+
+@app.get("/api/servers/{sid}/availability")
+def api_server_availability(sid: str, request: Request):
+    """管理员：读取某台服务器的模型可用性（当前提供 ASR available）。"""
+    _require_admin(request)
+    if sid == "local":
+        try:
+            rq = urllib.request.Request(
+                ASR_GATEWAY_URL + "/api/models",
+                headers={"X-Api-Key": ASR_GATEWAY_KEY})
+            with urllib.request.urlopen(rq, timeout=5) as r:
+                d = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            return {"ok": True, "asr": {}}
+        models = d.get("models") if isinstance(d, dict) else None
+        avail = {m: bool((v or {}).get("available"))
+                 for m, v in (models or {}).items() if isinstance(v, dict)}
+        return {"ok": True, "asr": avail}
+    s = _server_cfg_by_id(sid)
+    if not s:
+        raise HTTPException(404, "服务器不存在")
+    tok = str(_agent_plain_tokens().get(sid) or "")
+    host = _agent_host(s)
+    if not tok or not host:
+        raise HTTPException(503, "缺少 Agent 令牌或地址")
+    url = (f"http://{host}:{_agent_port(s)}"
+           "/agent/proxy/5569/api/asr/models")
+    try:
+        d = _agent_get_json(url, tok, timeout=8)
+    except Exception:
+        return {"ok": True, "asr": {}}
+    models = d.get("models") if isinstance(d, dict) else None
+    avail = {m: bool((v or {}).get("available"))
+             for m, v in (models or {}).items() if isinstance(v, dict)}
+    return {"ok": True, "asr": avail}
 
 
 @app.get("/api/queue")

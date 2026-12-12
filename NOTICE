@@ -1,5 +1,13 @@
 ImageHub
 
+2026-12-13  v0.39.44 编辑服务器抽屉逐项对齐 AI.01 设置：
+- 新增「预热」列：中心 POST /api/servers/{sid}/preload 经 Agent 调节点
+  /api/internal/preload（X-Node-Token），复用 IMG/VID/TTS/ASR 现有预热实现；
+- TTS/ASR 新增逐模型「启用」列，取消勾选即清空该模型 GPU 配置；
+- ASR 从节点 /api/asr/models 读取 available，不可用模型标注「待接入」并禁用预热；
+- 模型 ⓘ 提示与本机表说明对齐；VID 增加 VID 徽章；
+- 本机表保存时，若 GPU 选择与每卡 worker 未变，保留中心下发的 workers_map，
+  避免保存一次把分卡配置拍平；已部署 50/70/71。
 2026-12-13  v0.39.43 IMG/TTS/ASR 并发测试修复：
 - 节点 BFF 新增内部接口 /api/internal/image/release（X-Node-Token + 本机回环），
   tts-multi/asr-multi 全部 BFF 调用携带节点令牌；/api/status 非 200 不再被误判为空闲；
