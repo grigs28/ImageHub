@@ -1,5 +1,9 @@
 ImageHub
 
+2026-12-12  v0.39.33 修复 effective 把 0 当空值：
+- video_timeout_s=0 现在正确出现在 /api/config/status effective；
+- 抽屉预填能拿到节点的 0=不限；
+- 已部署 50/70/71。
 2026-12-12  v0.39.32 六个 tab 统一「API 入库 + 超时」：
 - IMG/VID/TTS/ASR/OCR/PADDLEOCR 都有复选框与超时输入，默认入库、超时 0；
 - api_store 增加 ocr/paddleocr 键；domains[k].timeout_s 下发为 domain_timeouts；

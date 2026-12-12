@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.32"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.33"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -8721,8 +8721,16 @@ def _effective_cfg_snapshot():
     with _SETTINGS_LOCK:
         out = {}
         for k in _EFFECTIVE_CFG_KEYS:
-            default = "" if k.endswith("_fallback") else {}
-            out[k] = copy.deepcopy(_settings.get(k) or default)
+            if k.endswith("_fallback"):
+                default = ""
+            elif k == "video_timeout_s":
+                default = 0
+            else:
+                default = {}
+            v = _settings.get(k, default)
+            if v is None:
+                v = default
+            out[k] = copy.deepcopy(v)
         return out
 
 
