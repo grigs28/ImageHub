@@ -2490,6 +2490,12 @@ const SRV_FALLBACK_KEY = {IMG: "img_fallback", TTS: "tts_fallback", ASR: "asr_fa
 const SRV_DESIGN = new Set(["qwen3-tts", "cosyvoice3", "moss-vg", "breeze-tts", "voxcpm2"]);
 const SRV_COMFY_ONLY = new Set(["flux2klein", "nemotron"]);
 const SRV_FIXED = new Set();
+const SRV_SR = {"qwen3-tts": "24k", "cosyvoice3": "24k", "indextts2": "24k",
+  "indextts2-5": "22k", "breeze-tts": "24k", "fish-s2-pro": "44k",
+  "gpt-sovits": "48k", "voxcpm2": "48k", "moss": "24k",
+  "moss15": "48k", "moss15-8b": "24k", "moss-vg": "24k"};
+const SRV_PRON = new Set(["indextts2", "indextts2-5", "moss15",
+                          "moss15-8b", "fish-s2-pro", "voxcpm2"]);
 const SRV_NEED = {qwen: 2, zimage: 1, moss: 2, edit: 2, h3: 1, h3t: 1,
                   h3v: 1, h3ray: 2, k6: 1};
 // 2026-12-08 70 settings 备份里的历史配置（IMG）
@@ -2582,8 +2588,18 @@ function srvDrawerOpen(s){
         if(cfg.workers_map && cfg.workers_map[String(g)] !== undefined){
           n = Math.max(0, Number(cfg.workers_map[String(g)]) || 0);
         }
+        n = Math.min(n, srvModelMax(k, m));
         if(n > 0) per[g] = n;
       });
+      const tw0 = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
+      if(k === "TTS" && m === "qwen3-tts" && !useG.length
+         && Object.keys(tw0).length){
+        Object.keys(tw0).forEach(g => {
+          const gi = Number(g), ni = Math.min(1, Number(tw0[g]) || 0);
+          if(ni > 0 && gpus.includes(gi)){ useG.push(gi); per[gi] = ni; }
+        });
+        useG = [...new Set(useG)].sort((a, b) => a - b);
+      }
       const needCards = (k === "IMG" || m === "h3v" || m === "k6")
         ? Math.max(SRV_NEED[m] || 1, useG.length || 1) : 1;
       const hasCfg = !!(cfg && (Array.isArray(cfg.gpus)
@@ -2606,6 +2622,11 @@ function srvDrawerOpen(s){
   ["IMG", "TTS", "ASR"].forEach(k => {
     fallback[k] = String(((s.domains || {})[k] || {}).fallback || "");
   });
+  const modelEnabled = {IMG: {}}, modelEnabledFromCenter = {IMG: false};
+  ["qwen","zimage","moss","edit","h3","h3t","flux2klein","nemotron"].forEach(m => {
+    modelEnabled.IMG[m] = ((s.domains || {}).IMG || {}).model_enabled?.[m] !== false;
+  });
+  modelEnabledFromCenter.IMG = !!(((s.domains || {}).IMG || {}).model_enabled);
   const apiStore = {}, apiStoreFromCenter = {};
   SRV_DOMAINS.forEach(k => {
     const dv = ((s.domains || {})[k] || {});
@@ -2635,6 +2656,7 @@ function srvDrawerOpen(s){
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
              models, ttsWorkers, fallback, apiStore, apiStoreFromCenter,
+             modelEnabled, modelEnabledFromCenter,
              timeouts, timeoutsFromCenter, retentions, retentionsFromCenter,
              tab: null,
              prevFocus: document.activeElement};
@@ -2718,13 +2740,21 @@ function srvDrawerMergeEffective(d){
         // 节点 effective 没有该模型：保持已有的本机默认值，不能清空
         return;
       }
-      const gs = srvDrawerCfgGpus(cfg, pool);
+      let gs = srvDrawerCfgGpus(cfg, pool);
+      if(k === "TTS" && m === "qwen3-tts" && !gs.length
+         && eff.tts_gpu_workers && typeof eff.tts_gpu_workers === "object"){
+        gs = Object.keys(eff.tts_gpu_workers)
+          .map(Number).filter(g => pool.includes(g)
+            && Number(eff.tts_gpu_workers[String(g)]) > 0)
+          .sort((a, b) => a - b);
+      }
       const w = Math.max(1, Math.min(srvModelMax(k, m), Number(cfg.workers) || 1));
       const per = {};
       gs.forEach(g => {
         if(k === "TTS" && m === "qwen3-tts" && eff.tts_gpu_workers
            && eff.tts_gpu_workers[String(g)] !== undefined){
-          per[g] = Math.max(0, Math.min(64, Number(eff.tts_gpu_workers[String(g)]) || 0));
+          per[g] = Math.max(0, Math.min(srvModelMax("TTS", "qwen3-tts"),
+                                       Number(eff.tts_gpu_workers[String(g)]) || 0));
         } else if(cfg.workers_map && cfg.workers_map[String(g)] !== undefined){
           per[g] = Math.max(0, Math.min(srvModelMax(k, m),
             Number(cfg.workers_map[String(g)]) || 0));
@@ -2756,6 +2786,13 @@ function srvDrawerMergeEffective(d){
       if(n > 0) tw[g] = n;
     });
     SRV_DRW.ttsWorkers = tw;
+  }
+  if(!SRV_DRW.dirty.IMG && eff.model_enabled
+     && typeof eff.model_enabled === "object"){
+    Object.keys(eff.model_enabled).forEach(m => {
+      SRV_DRW.modelEnabled.IMG[m] = eff.model_enabled[m] !== false;
+    });
+    SRV_DRW.modelEnabledFromCenter.IMG = true;
   }
   const apiMap = {IMG: "image", VID: "video", TTS: "voice", ASR: "asr",
                   OCR: "ocr", PADDLEOCR: "paddleocr"};
@@ -2903,6 +2940,9 @@ function srvDrawerRenderPane(){
   const rows = SRV_MODELS[k].map(m => {
     if(SRV_COMFY_ONLY.has(m)){
       return `<tr data-drvrow="${k}|${m}">
+        <td style="text-align:center"><input type="checkbox" data-drven="${k}|${m}"
+          ${(SRV_DRW.modelEnabled.IMG || {})[m] !== false ? "checked" : ""}
+          onchange="srvDrawerEnabled(this)" title="模型启用"></td>
         <td style="padding:6px 10px"><b>${esc(m)}</b><div class="sub">ComfyUI 托管</div></td>
         ${gpus.map(() => '<td style="text-align:center;color:var(--muted)">—</td>').join("")}
         <td style="text-align:center">—</td><td style="text-align:center">—</td>
@@ -2940,13 +2980,19 @@ function srvDrawerRenderPane(){
            style="cursor:default" title="${SRV_DESIGN.has(m) ? "支持设计音色" : "无设计能力，设计请求走兜底模型"}">`
       : "—";
     return `<tr data-drvrow="${k}|${m}" class="${SRV_DRW.dirty[k] ? "srv-dirty" : ""}">
-      <td style="padding:6px 10px"><b>${esc(m)}</b><div class="sub">${SRV_HIST[m]
+      ${k === "IMG" ? `<td style="text-align:center"><input type="checkbox" data-drven="${k}|${m}"
+        ${(SRV_DRW.modelEnabled.IMG || {})[m] !== false ? "checked" : ""}
+        onchange="srvDrawerEnabled(this)" title="模型启用"></td>` : ""}
+      <td style="padding:6px 10px"><b>${esc(m)}</b>${SRV_SR[m]
+        ? `<span style="margin-left:6px;color:#9fb6ff;font-size:12px">${SRV_SR[m]}</span>` : ""}${SRV_PRON.has(m)
+        ? `<span style="margin-left:4px;padding:0 4px;border:1px solid #2f6f78;border-radius:3px;color:#7dd3fc;font-size:10px">拼</span>` : ""}<div class="sub">${SRV_HIST[m]
         ? `历史：GPU${SRV_HIST[m].gpus.join("/")} · ${SRV_HIST[m].workers} worker/卡 · 并发${SRV_HIST[m].conc}`
         : `每卡 worker ≤ ${max}`}</div></td>
       ${gcells}
       <td style="text-align:center"><input type="number" min="1" max="16"
-        value="${needCards}" data-drvcards="${k}|${m}"
-        title="模型需要的卡数；当前选 ${used} 张"
+        value="${k === "TTS" || k === "ASR" ? 1 : needCards}" data-drvcards="${k}|${m}"
+        ${k === "TTS" || k === "ASR" ? "disabled" : ""}
+        title="${k === "TTS" ? "TTS 卡数固定 1" : (k === "ASR" ? "ASR 卡数固定 1" : `模型需要的卡数；当前选 ${used} 张`)}"
         ${SRV_FIXED.has(m) ? "disabled" : ""}
         style="width:64px" onchange="srvDrawerCards(this)"></td>
       <td style="text-align:center">${conc}</td>
@@ -2990,7 +3036,7 @@ function srvDrawerRenderPane(){
              onchange="srvDrawerFallback(this)" title="无兜底"> 无</label></div>`
       : ""}
     <div style="overflow-x:auto"><table class="srv-sched"><thead><tr>
-      <th>模型</th>${gpus.map(g => `<th title="GPU${g}"><span data-tip="GPU${g}">GPU${g}</span></th>`).join("")}
+      ${k === "IMG" ? "<th>启用</th>" : ""}<th>模型</th>${gpus.map(g => `<th title="GPU${g}"><span data-tip="GPU${g}">GPU${g}</span></th>`).join("")}
       <th>卡数</th><th>并发</th><th>兜底</th><th>设计</th><th>ⓘ</th>
     </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -3065,6 +3111,16 @@ function srvDrawerTimeout(inp){
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
 }
+function srvDrawerEnabled(inp){
+  if(!SRV_DRW) return;
+  const p = (inp.dataset.drven || "").split("|");
+  const k = p[0], m = p[1];
+  if(!SRV_DRW.modelEnabled[k]) SRV_DRW.modelEnabled[k] = {};
+  SRV_DRW.modelEnabled[k][m] = !!inp.checked;
+  SRV_DRW.modelEnabledFromCenter[k] = true;
+  SRV_DRW.dirty[k] = true;
+  srvDrawerTabs();
+}
 function srvDrawerRetention(inp){
   if(!SRV_DRW) return;
   const k = inp.dataset.drvretention;
@@ -3113,7 +3169,8 @@ function srvDrawerBody(){
         const wm = {};
         gpus.forEach((g, idx) => { wm[String(g)] = vals[idx]; });
         const row = {gpus, workers: Math.max.apply(null, vals), workers_map: wm,
-                     cards: Math.max(1, Math.min(16, Number(cfg.cards) || 1))};
+                     cards: (k === "TTS" || k === "ASR") ? 1
+                       : Math.max(1, Math.min(16, Number(cfg.cards) || 1))};
         const cards = Math.max(1, Number(cfg.cards) || 1);
         const sumW = vals.reduce((a, b) => a + b, 0);
         const perInstance = (m === "h3v" || m === "k6");
@@ -3125,22 +3182,17 @@ function srvDrawerBody(){
         models[m] = row;
       });
       if(hasReal) item.models = models;
+      if(k === "IMG" && (SRV_DRW.dirty[k] || SRV_DRW.modelEnabledFromCenter[k])){
+        item.model_enabled = Object.assign({}, SRV_DRW.modelEnabled.IMG);
+      }
       if(k === "TTS"){
         const q = (SRV_DRW.models.TTS || {})["qwen3-tts"] || {};
         const tw = {};
         Object.keys(q.per || {}).forEach(g => {
-          const n = Math.max(0, Math.min(64, Number(q.per[g]) || 0));
+          const n = Math.max(0, Math.min(1, Number(q.per[g]) || 0));
           if(n > 0) tw[String(g)] = n;
         });
-        if(!Object.keys(tw).length){
-          // 未配置 qwen 时，用各 TTS 模型每卡 worker 的最大值，避免后端缺 tts_gpu_workers
-          Object.keys(SRV_DRW.models.TTS || {}).forEach(mm => {
-            Object.keys((SRV_DRW.models.TTS[mm] || {}).per || {}).forEach(g => {
-              const n = Math.max(0, Math.min(64, Number(SRV_DRW.models.TTS[mm].per[g]) || 0));
-              if(n > (Number(tw[String(g)]) || 0)) tw[String(g)] = n;
-            });
-          });
-        }
+        if(!Object.keys(tw).length) tw["0"] = 1;  // 与本机保存一致，不借用其它模型
         item.tts_gpu_workers = tw;
       }
     }
@@ -3510,7 +3562,7 @@ function renderModelTable(d){
     ["cosyvoice3", "CosyVoice3", "0.5B，单实例约 3.9GB，RTF 0.37，支持方言与文字设计音色。1 卡（24G）最多 5 个 worker。", true, "24k"],
     ["indextts2", "IndexTTS2", "1.5B，单实例约 8.1GB，情感/时长控制强，适合有声书、影视配音。1 卡（24G）最多 2 个 worker。", false, "24k"],
     ["indextts2-5", "IndexTTS-2.5", "0.8B，中英日西阿，情绪/语速控制，RTF 约 0.2；单实例约 7~8GB。1 卡（24G）最多 2 个 worker。", false, "22k"],
-    ["breeze-tts", "Breeze TTS 2", "3B，中英；无参考音色设计、克隆、方向（保留音色改情绪/语速），支持 (laugh)/[笑] 等行内发声标签，流式低延迟；eager 约 7.7G，1 卡最多 2 个 worker。权重非商用。", false, "24k"],
+    ["breeze-tts", "Breeze TTS 2", "3B，中英；无参考音色设计、克隆、方向（保留音色改情绪/语速），支持 (laugh)/[笑] 等行内发声标签，流式低延迟；eager 约 7.7G，1 卡最多 2 个 worker。权重非商用。", true, "24k"],
     ["fish-s2-pro", "Fish Audio S2 Pro", "4.56B，80+ 语言；克隆 + 行内 [tag] 情绪控制，流式；至少 24G 显存、每卡 1 个 worker。权重非商用。", false, "44k"],
     ["gpt-sovits", "GPT-SoVITS V5", "5 秒零样本克隆，中英日韩粤，语速控制；参考音频需 3~10 秒；MIT 许可；单实例约 2.5G，1 卡最多 3 个 worker。", false, "48k"],
     ["voxcpm2", "VoxCPM2", "2B（OpenBMB），48kHz；30 语言+9 种中文方言；音色设计/克隆/风格；Apache-2.0 可商用；单实例约 8G，1 卡最多 2 个 worker。", true, "48k"],

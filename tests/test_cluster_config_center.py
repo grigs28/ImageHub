@@ -143,6 +143,16 @@ class ClusterConfigCenterTests(unittest.TestCase):
         self.assertEqual(d["domains"]["OCR"]["api_store"], False)
         self.assertEqual(d["domains"]["OCR"]["timeout_s"], 120)
 
+    def test_img_model_enabled_roundtrip(self):
+        r = self._patch("srv-a", {"domains": {"IMG": {
+            "models": {"qwen": {"gpus": [0], "workers": 1}},
+            "model_enabled": {"qwen": False, "flux2klein": False}}}})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = self.c.get("/api/cluster/config",
+                       headers={"X-Agent-Token": "tok-a"}).json()
+        self.assertIs(d["domains"]["IMG"]["model_enabled"]["qwen"], False)
+        self.assertIs(d["domains"]["IMG"]["model_enabled"]["flux2klein"], False)
+
     def test_reject_gpu_outside_managed(self):
         r = self._patch("srv-a", {"domains": {"IMG": {
             "models": {"qwen": {"gpus": [3], "workers": 1}}}}})

@@ -53,6 +53,12 @@ class CleanWorkersMapTests(unittest.TestCase):
         self.assertEqual(out["cosyvoice3"]["concurrency"], 3)
         self.assertEqual(out["cosyvoice3"]["workers"], 2)
 
+    def test_asr_cards_fixed_one(self):
+        out = imagehub._clean_asr_models(
+            {"paraformer-zh": {"gpus": [0, 1], "cards": 2, "workers": 1}},
+            allowed_gpus=[0, 1], base={})
+        self.assertEqual(out["paraformer-zh"]["cards"], 1)
+
     def test_asr_map(self):
         out = imagehub._clean_asr_models(
             {"paraformer-zh": {"gpus": [0, 1], "workers": 1,

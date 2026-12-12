@@ -683,7 +683,11 @@ def _sched_params():
     except (TypeError, ValueError):
         limit = 500
     try:
-        timeout = float(s.get("queue_timeout") or 600)
+        dt = (s.get("domain_timeouts") or {}).get("ASR")
+        if dt is not None:
+            timeout = float(int(dt) if int(dt) > 0 else 14400)
+        else:
+            timeout = float(s.get("queue_timeout") or 600)
     except (TypeError, ValueError):
         timeout = 600.0
     try:
@@ -968,7 +972,9 @@ def _do_transcribe(file: UploadFile, model: str, language: str,
             "prompt": prompt or "",
             "response_format": response_format or "json"}
     candidates = [model]
-    fb = str(_settings().get("asr_fallback") or "paraformer-zh").strip()
+    _st = _settings()
+    _raw_fb = _st.get("asr_fallback")
+    fb = "paraformer-zh" if _raw_fb is None else str(_raw_fb).strip()
     if fb and fb in WORKERS and fb != model:
         candidates.append(fb)
     for cand in candidates:

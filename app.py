@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.41"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.42"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -440,7 +440,17 @@ def _api_temp_cleanup():
 
 
 def _asr_prune():
-    ttl = max(1, int(_settings.get("asr_ttl_h") or 168)) * 3600
+    days = (_settings.get("domain_retention_days") or {}).get("ASR")
+    if days is not None:
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            days = 0
+        if days <= 0:
+            return
+        ttl = days * 86400
+    else:
+        ttl = max(1, int(_settings.get("asr_ttl_h") or 168)) * 3600
     conn = db()
     try:
         cur = conn.execute("DELETE FROM asr_results WHERE created < ?",
@@ -772,7 +782,7 @@ def _clean_asr_models(raw, allowed_gpus=None, base=None):
             cards = int(cfg.get("cards") or 1)
         except (TypeError, ValueError):
             cards = 1
-        cards = max(1, min(16, cards))
+        cards = 1
         item = {"gpus": sorted(gpus), "cards": cards, "workers": workers,
                 "concurrency": conc}
         if per:
@@ -5141,6 +5151,8 @@ def _local_domain_on(k):
     return True
 
 
+_MODEL_ENABLED_KEYS = tuple(IMG_MODELS) + ("flux2klein", "nemotron")
+
 _CLUSTER_MODEL_DOMAINS = {
     "IMG": tuple(m for m in IMG_MODELS if m not in ("h3v", "h3ray")),
     "VID": ("h3v", "h3ray", "k6"),
@@ -5315,6 +5327,10 @@ def _cluster_config_payload(s):
             item["tts_gpu_workers"] = tw
         if isinstance(v.get("api_store"), bool):
             item["api_store"] = v["api_store"]
+        if (k == "IMG" and isinstance(v.get("model_enabled"), dict)):
+            item["model_enabled"] = {
+                mm: bool(mv) for mm, mv in v["model_enabled"].items()
+                if mm in _MODEL_ENABLED_KEYS}
         if isinstance(v.get("retention_days"), int):
             item["retention_days"] = v["retention_days"]
         if isinstance(v.get("timeout_s"), int):
@@ -5415,7 +5431,8 @@ def _local_server_payload(request):
                     "models": _settings.get("img_models") or {},
                     "api_store": _api_store("image"),
                     "timeout_s": (_settings.get("domain_timeouts") or {}).get("IMG"),
-                    "retention_days": (_settings.get("domain_retention_days") or {}).get("IMG")},
+                    "retention_days": (_settings.get("domain_retention_days") or {}).get("IMG"),
+                    "model_enabled": dict(_settings.get("model_enabled") or {})},
             "VID": {"enabled": _local_domain_on("VID"), "state": _dst.get("VID", "stopped"), "models": {
                 "tela": {"instances": _settings.get("vid_tela_instances") or 1},
                 "raylight": {}},
@@ -5842,6 +5859,16 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             if d.get(k) != bv:
                                 d[k] = bv
                                 changed = True
+                            if k == "TTS" and _settings.get("tts_enabled") != bv:
+                                _settings["tts_enabled"] = bv
+                                changed = True
+                        if k == "IMG" and isinstance(v.get("model_enabled"), dict):
+                            me = dict(_settings.get("model_enabled") or {})
+                            for mm, mv in v["model_enabled"].items():
+                                if mm in _MODEL_ENABLED_KEYS:
+                                    me[mm] = bool(mv)
+                            _settings["model_enabled"] = me
+                            changed = True
                         if "retention_days" in v:
                             try:
                                 rd = int(v.get("retention_days") or 0)
@@ -5931,6 +5958,14 @@ def api_server_patch(sid: str, req: dict, request: Request):
                 if k not in _DOMAINS or not isinstance(v, dict):
                     continue
                 cur = dict(d.get(k) or {})
+                if k == "IMG" and isinstance(v.get("model_enabled"), dict):
+                    me = dict(cur.get("model_enabled") or {})
+                    for mm, mv in v["model_enabled"].items():
+                        if mm in _MODEL_ENABLED_KEYS:
+                            me[mm] = bool(mv)
+                    if cur.get("model_enabled") != me:
+                        cur["model_enabled"] = me
+                        changed = True
                 if "enabled" in v:
                     bv = bool(v.get("enabled"))
                     if cur.get("enabled") != bv:
@@ -8911,6 +8946,10 @@ def _cluster_cfg_validate(domains):
     for k, item in out.items():
         if "api_store" in domains[k]:
             item["api_store"] = bool(domains[k].get("api_store"))
+        if k == "IMG" and isinstance(domains[k].get("model_enabled"), dict):
+            item["model_enabled"] = {
+                mm: bool(mv) for mm, mv in domains[k]["model_enabled"].items()
+                if mm in _MODEL_ENABLED_KEYS}
         if "retention_days" in domains[k]:
             try:
                 rd = int(domains[k].get("retention_days") or 0)
@@ -8965,7 +9004,8 @@ def _cluster_cfg_apply(data):
                ("img_models", "tts_models", "tts_gpu_workers", "asr_models",
                 "img_fallback", "tts_fallback", "asr_fallback", "api_store",
                 "video_timeout_s", "domain_timeouts",
-                "domain_retention_days", "video_ttl_days")}
+                "domain_retention_days", "video_ttl_days", "model_enabled",
+                "tts_enabled")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -8980,6 +9020,8 @@ def _cluster_cfg_apply(data):
                 _settings["img_models"] = img
                 changed.append("IMG")
             if "TTS" in cleaned:
+                _settings["tts_enabled"] = bool(
+                    cleaned["TTS"].get("enabled", True))
                 # 节点本地字段（如 lora_reserve_base）中心不感知，按模型保留
                 new_tts = dict(cleaned["TTS"]["models"])
                 old_tts = _settings.get("tts_models") or {}
@@ -9010,6 +9052,10 @@ def _cluster_cfg_apply(data):
                     store[kind] = bool(cleaned[dom]["api_store"])
             if store != (_settings.get("api_store") or {}):
                 _settings["api_store"] = store
+            if "IMG" in cleaned and "model_enabled" in cleaned["IMG"]:
+                me = dict(_settings.get("model_enabled") or {})
+                me.update(cleaned["IMG"]["model_enabled"])
+                _settings["model_enabled"] = me
             rets = dict(_settings.get("domain_retention_days") or {})
             for dom, item in cleaned.items():
                 if "retention_days" in item:
@@ -9129,7 +9175,7 @@ _EFFECTIVE_CFG_KEYS = ("img_models", "tts_models", "tts_gpu_workers",
                        "asr_models", "img_fallback", "tts_fallback",
                        "asr_fallback", "api_store", "video_timeout_s",
                        "domain_timeouts", "domain_retention_days",
-                       "video_ttl_days")
+                       "video_ttl_days", "model_enabled", "tts_enabled")
 
 
 def _effective_cfg_snapshot():

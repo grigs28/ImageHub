@@ -157,6 +157,18 @@ class ClusterConfigNodeTests(unittest.TestCase):
         self.assertEqual(imagehub._cluster_cfg_apply(d), "applied")
         self.assertEqual(imagehub._settings["video_timeout_s"], 0)
 
+    def test_apply_model_enabled_and_tts_enabled(self):
+        imagehub._settings["model_enabled"] = {"zimage": True}
+        imagehub._settings["tts_enabled"] = True
+        d = _snap(10, domains={
+            "IMG": {"enabled": True, "model_enabled": {"qwen": False}},
+            "TTS": {"enabled": False, "models": {},
+                    "tts_gpu_workers": {"0": 1}}})
+        self.assertEqual(imagehub._cluster_cfg_apply(d), "applied")
+        self.assertFalse(imagehub._settings["model_enabled"]["qwen"])
+        self.assertTrue(imagehub._settings["model_enabled"]["zimage"])
+        self.assertFalse(imagehub._settings["tts_enabled"])
+
     def test_save_failure_rolls_back(self):
         imagehub._settings["img_models"] = {
             "zimage": {"gpus": [0], "workers": 1}}
