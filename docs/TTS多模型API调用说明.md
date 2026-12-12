@@ -534,6 +534,17 @@ VoiceHub UI 中：
 
 ## 4. 启动方式
 
+节点（`IMAGEHUB_ROLE=node`）上的网关 unit 必须包含：
+
+```ini
+EnvironmentFile=-/etc/imagehub/session.env
+```
+
+网关用它读取 `IMAGEHUB_NODE_TOKEN`，访问同机 BFF 的 `/api/status`、
+`/api/tts/status`、`/api/tts/unload` 和 `/api/internal/image/release`。
+缺失时上述调用全部 401，网关会把“图像忙”误判为空闲，导致 ComfyUI 与 TTS
+共卡并 CUDA OOM（2026-12-13 并发测试定位，0.39.43 修复）。
+
 ```bash
 # 网关（systemd，开机自启）
 systemctl enable --now tts-multi
