@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.36"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.37"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -4859,6 +4859,28 @@ def api_video_library_all_delete(video_id: str, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/video/library/all/clear")
+def api_video_library_all_clear(request: Request):
+    """内部/管理员：清空本机视频库（物理删除）。"""
+    if APP_ROLE != "node":
+        _require_admin(request)
+    removed = 0
+    try:
+        names = os.listdir(VIDEO_DIR)
+    except OSError:
+        names = []
+    for fn in names:
+        if not (fn.startswith("vid_") and
+                (fn.endswith(".mp4") or fn.endswith(".json"))):
+            continue
+        try:
+            os.remove(os.path.join(VIDEO_DIR, fn))
+            removed += 1
+        except OSError:
+            pass
+    return {"ok": True, "removed": removed}
+
+
 @app.get("/api/video/file/{filename}")
 def api_video_file(filename: str, request: Request):
     """内部/管理员：直接读视频文件，不做 owner 过滤。"""
@@ -5549,6 +5571,115 @@ def api_servers_videos(request: Request):
             item["error"] = str(e)[:120]
         groups.append(item)
     return {"ok": True, "servers": groups}
+
+
+def _server_video_token_host(sid):
+    s = _server_cfg_by_id(sid)
+    if not s:
+        return None, None, None, "服务器不存在"
+    tok = str(_agent_plain_tokens().get(sid) or "")
+    host = _agent_host(s)
+    if not tok or not host:
+        return s, None, None, "缺少 Agent 令牌或地址"
+    return s, tok, host, ""
+
+
+def _server_video_delete_one(sid, vid):
+    if sid == "local":
+        name = f"vid_{vid}.mp4"
+        path = os.path.join(VIDEO_DIR, name)
+        if not os.path.isfile(path):
+            return False
+        for pth in (path, _video_meta_path(name)):
+            try:
+                os.remove(pth)
+            except OSError:
+                pass
+        return True
+    s, tok, host, err = _server_video_token_host(sid)
+    if err:
+        return False
+    url = (f"http://{host}:{_agent_port(s)}"
+           f"/agent/proxy/5569/api/video/library/all/{vid}")
+    try:
+        req = urllib.request.Request(url, method="DELETE",
+                                     headers={"X-Agent-Token": tok})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read(65536)
+        return True
+    except Exception:
+        return False
+
+
+@app.post("/api/servers/videos/batch-delete")
+def api_servers_videos_batch_delete(req: dict, request: Request):
+    """管理员：跨服务器删除选中视频（物理删除）。"""
+    _require_admin(request)
+    items = req.get("items") if isinstance(req, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "items 不能为空")
+    ok = failed = 0
+    for it in items[:1000]:
+        if not isinstance(it, dict):
+            failed += 1
+            continue
+        sid = str(it.get("server_id") or "local")
+        vid = str(it.get("id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9]{1,64}", vid):
+            failed += 1
+            continue
+        if _server_video_delete_one(sid, vid):
+            ok += 1
+        else:
+            failed += 1
+    return {"ok": True, "deleted": ok, "failed": failed}
+
+
+@app.post("/api/servers/videos/clear")
+def api_servers_videos_clear(request: Request):
+    """管理员：清空所有服务器视频库（物理删除）。"""
+    _require_admin(request)
+    removed = 0
+    errors = []
+    def clear_local():
+        nonlocal removed
+        try:
+            names = os.listdir(VIDEO_DIR)
+        except OSError:
+            names = []
+        for fn in names:
+            if fn.startswith("vid_") and (fn.endswith(".mp4")
+                                          or fn.endswith(".json")):
+                try:
+                    os.remove(os.path.join(VIDEO_DIR, fn))
+                    removed += 1
+                except OSError:
+                    pass
+    if _local_domain_on("VID"):
+        clear_local()
+    for s in _servers_cfg():
+        if not isinstance(s, dict) or not s.get("enabled", True):
+            continue
+        dom = (s.get("domains") or {}).get("VID") or {}
+        if not dom.get("enabled", False):
+            continue
+        sid = str(s.get("id") or "")
+        _s, tok, host, err = _server_video_token_host(sid)
+        if err:
+            errors.append(f"{sid}: {err}")
+            continue
+        url = (f"http://{host}:{_agent_port(_s)}"
+               "/agent/proxy/5569/api/video/library/all/clear")
+        try:
+            req = urllib.request.Request(url, data=b"{}", method="POST",
+                                         headers={"X-Agent-Token": tok,
+                                                  "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.loads(r.read(65536))
+                removed += int(d.get("removed") or 0)
+        except Exception as e:
+            errors.append(f"{sid}: {str(e)[:80]}")
+    return {"ok": True, "removed": removed, "errors": errors}
 
 
 @app.get("/api/servers/{sid}/video/{name}")

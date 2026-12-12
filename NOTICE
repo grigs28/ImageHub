@@ -1,5 +1,10 @@
 ImageHub
 
+2026-12-12  v0.39.37 管理员视频库批删/清空真正落到节点：
+- 节点新增 POST /api/video/library/all/clear（物理删除本机视频）；
+- 中心新增 /api/servers/videos/batch-delete、/api/servers/videos/clear，
+  逐服务器经 Agent 调用内部删除接口；
+- 管理员分组卡片加勾选，全选/删除选中/清空全部生效；已部署 50/70/71。
 2026-12-12  v0.39.36 抽屉增加「保留(天)」：
 - 六个 tab 右上角：超时(秒)/保留(天)/API 入库；保留默认 7，0=永久；
 - domains[k].retention_days 下发；VID 同时写 video_ttl_days，驱动每日清理；

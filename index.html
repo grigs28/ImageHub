@@ -5803,9 +5803,13 @@ async function loadVideoLibraryAdmin(){
       const err = g.error ? `<div class="sub" style="color:#ff9a9a">${esc(g.error)}</div>` : "";
       const cards = (g.videos || []).map(v => `
         <div class="panel" style="margin:0;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0">
-          <video controls preload="metadata" playsinline
-                 style="width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#000"
-                 src="${v.url}"></video>
+          <div style="display:flex;gap:8px;align-items:flex-start">
+            <input type="checkbox" class="videolib-sel" data-id="${esc(v.id)}"
+                   data-server="${esc(g.server_id)}" onchange="videolibUpdateSel()" style="margin-top:6px">
+            <video controls preload="metadata" playsinline
+                   style="flex:1;min-width:0;width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#000"
+                   src="${v.url}"></video>
+          </div>
           <div class="sub" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <span class="tag">${esc(VID_MODEL_NAMES[v.model] || v.model || "tela")}</span>
             <span>${esc(v.size || "—")}</span>
@@ -5846,10 +5850,25 @@ function videolibUpdateSel(){
   if(all) all.checked = boxes.length > 0 && n === boxes.length;
 }
 async function videolibDeleteSelected(){
-  const ids = videolibSelectedIds();
+  const boxes = [...document.querySelectorAll(".videolib-sel:checked")];
+  const ids = boxes.map(b => b.dataset.id);
   if(!ids.length){ showToast("请先勾选视频", "err"); return; }
   if(!confirm(`删除选中的 ${ids.length} 条视频？`)) return;
   try{
+    if(window.IS_ADMIN){
+      const items = boxes.map(b => ({server_id: b.dataset.server || "local",
+                                     id: b.dataset.id}));
+      const r = await fetch("/api/servers/videos/batch-delete", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({items}),
+      });
+      const raw = await r.text();
+      if(!r.ok) throw new Error(raw.slice(0,200));
+      const d = JSON.parse(raw);
+      showToast(`已删除 ${d.deleted} 条` + (d.failed ? `，失败 ${d.failed}` : ""), "ok");
+      loadVideoLibrary();
+      return;
+    }
     const r = await fetch("/api/video/library/batch-delete", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ids}),
@@ -5859,7 +5878,20 @@ async function videolibDeleteSelected(){
     loadVideoLibrary();
   }catch(e){ showToast("批量删除失败：" + e.message, "err"); }
 }
+async function videolibClearAllAdmin(){
+  if(!confirm("清空所有服务器的视频库？将物理删除节点上的视频文件。")) return;
+  try{
+    const r = await fetch("/api/servers/videos/clear", {method:"POST"});
+    const raw = await r.text();
+    if(!r.ok) throw new Error(raw.slice(0,200));
+    const d = JSON.parse(raw);
+    showToast(`已删除 ${d.removed} 个文件` +
+      ((d.errors && d.errors.length) ? `，${d.errors.length} 台失败` : ""), "ok");
+    loadVideoLibrary();
+  }catch(e){ showToast("清空失败：" + e.message, "err"); }
+}
 async function videolibClearAll(){
+  if(window.IS_ADMIN) return videolibClearAllAdmin();
   if(!window.IS_ADMIN){ showToast("只有管理员可以清空全部", "err"); return; }
   if(!confirm("清空视频库全部视频？此操作不可恢复。")) return;
   try{
