@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.35"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.36"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -267,7 +267,8 @@ _DEF_SETTINGS = {"backend": "direct", "gate": False, "clocks": False,
                  "tts_fallback": "", "img_fallback": "",
                  "api_store": {"image": True, "video": True, "voice": True,
                                "asr": True, "ocr": True, "paddleocr": True},
-                 "domain_timeouts": {}, "video_ttl_days": 7,
+                 "domain_timeouts": {}, "domain_retention_days": {},
+                 "video_ttl_days": 7,
                  "api_temp_ttl_h": 24, "asr_ttl_h": 168,
                  "vid_tela_instances": 1, "video_timeout_s": 0,
                  "servers": [], "managed_gpus": [],
@@ -5285,6 +5286,8 @@ def _cluster_config_payload(s):
             item["tts_gpu_workers"] = tw
         if isinstance(v.get("api_store"), bool):
             item["api_store"] = v["api_store"]
+        if isinstance(v.get("retention_days"), int):
+            item["retention_days"] = v["retention_days"]
         if isinstance(v.get("timeout_s"), int):
             item["timeout_s"] = v["timeout_s"]
         if k == "VID" and isinstance(v.get("video_timeout_s"), int):
@@ -5382,21 +5385,25 @@ def _local_server_payload(request):
             "IMG": {"enabled": _local_domain_on("IMG"), "state": _dst.get("IMG", "stopped"),
                     "models": _settings.get("img_models") or {},
                     "api_store": _api_store("image"),
-                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("IMG")},
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("IMG"),
+                    "retention_days": (_settings.get("domain_retention_days") or {}).get("IMG")},
             "VID": {"enabled": _local_domain_on("VID"), "state": _dst.get("VID", "stopped"), "models": {
                 "tela": {"instances": _settings.get("vid_tela_instances") or 1},
                 "raylight": {}},
                     "api_store": _api_store("video"),
                     "timeout_s": (_settings.get("domain_timeouts") or {}).get("VID"),
+                    "retention_days": (_settings.get("domain_retention_days") or {}).get("VID", _settings.get("video_ttl_days")),
                     "video_timeout_s": _settings.get("video_timeout_s")},
             "TTS": {"enabled": _local_domain_on("TTS"), "state": _dst.get("TTS", "stopped"),
                     "models": _settings.get("tts_models") or {},
                     "api_store": _api_store("voice"),
-                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("TTS")},
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("TTS"),
+                    "retention_days": (_settings.get("domain_retention_days") or {}).get("TTS")},
             "ASR": {"enabled": _local_domain_on("ASR"), "state": _dst.get("ASR", "stopped"),
                     "models": _settings.get("asr_models") or {},
                     "api_store": _api_store("asr"),
-                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("ASR")},
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("ASR"),
+                    "retention_days": (_settings.get("domain_retention_days") or {}).get("ASR")},
         },
         "gpus": gpus,
         "resident": {"img": _state.get("loaded"), "tts": _tts.get("state"),
@@ -5690,6 +5697,20 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             if d.get(k) != bv:
                                 d[k] = bv
                                 changed = True
+                        if "retention_days" in v:
+                            try:
+                                rd = int(v.get("retention_days") or 0)
+                            except (TypeError, ValueError):
+                                raise HTTPException(400, "retention_days 需为 0~365")
+                            rd = max(0, min(365, rd))
+                            rmap = dict(_settings.get("domain_retention_days") or {})
+                            if rmap.get(k) != rd:
+                                rmap[k] = rd
+                                _settings["domain_retention_days"] = rmap
+                                changed = True
+                            if k == "VID" and _settings.get("video_ttl_days") != rd:
+                                _settings["video_ttl_days"] = rd
+                                changed = True
                         if "timeout_s" in v:
                             try:
                                 tv = int(v.get("timeout_s") or 0)
@@ -5767,6 +5788,16 @@ def api_server_patch(sid: str, req: dict, request: Request):
                     bv = bool(v.get("enabled"))
                     if cur.get("enabled") != bv:
                         cur["enabled"] = bv
+                        changed = True
+                if "retention_days" in v:
+                    try:
+                        rd = int(v.get("retention_days") or 0)
+                    except (TypeError, ValueError):
+                        raise HTTPException(400, "retention_days 需为 0~365")
+                    if not 0 <= rd <= 365:
+                        raise HTTPException(400, "retention_days 需为 0~365")
+                    if cur.get("retention_days") != rd:
+                        cur["retention_days"] = rd
                         changed = True
                 if k in ("OCR", "PADDLEOCR"):
                     if "timeout_s" in v:
@@ -8733,6 +8764,14 @@ def _cluster_cfg_validate(domains):
     for k, item in out.items():
         if "api_store" in domains[k]:
             item["api_store"] = bool(domains[k].get("api_store"))
+        if "retention_days" in domains[k]:
+            try:
+                rd = int(domains[k].get("retention_days") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("retention_days 需为 0~365")
+            if not 0 <= rd <= 365:
+                raise ValueError("retention_days 需为 0~365")
+            item["retention_days"] = rd
         if "timeout_s" in domains[k]:
             try:
                 tv = int(domains[k].get("timeout_s") or 0)
@@ -8778,7 +8817,8 @@ def _cluster_cfg_apply(data):
         old = {k: _settings.get(k) for k in
                ("img_models", "tts_models", "tts_gpu_workers", "asr_models",
                 "img_fallback", "tts_fallback", "asr_fallback", "api_store",
-                "video_timeout_s", "domain_timeouts")}
+                "video_timeout_s", "domain_timeouts",
+                "domain_retention_days", "video_ttl_days")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -8823,6 +8863,15 @@ def _cluster_cfg_apply(data):
                     store[kind] = bool(cleaned[dom]["api_store"])
             if store != (_settings.get("api_store") or {}):
                 _settings["api_store"] = store
+            rets = dict(_settings.get("domain_retention_days") or {})
+            for dom, item in cleaned.items():
+                if "retention_days" in item:
+                    rets[dom] = int(item["retention_days"])
+            if rets != (_settings.get("domain_retention_days") or {}):
+                _settings["domain_retention_days"] = rets
+            if "VID" in cleaned and "retention_days" in cleaned["VID"]:
+                _settings["video_ttl_days"] = int(
+                    cleaned["VID"]["retention_days"])
             if "VID" in cleaned and "video_timeout_s" in cleaned["VID"]:
                 _settings["video_timeout_s"] = int(
                     cleaned["VID"]["video_timeout_s"])
@@ -8932,7 +8981,8 @@ def _cluster_config_loop():
 _EFFECTIVE_CFG_KEYS = ("img_models", "tts_models", "tts_gpu_workers",
                        "asr_models", "img_fallback", "tts_fallback",
                        "asr_fallback", "api_store", "video_timeout_s",
-                       "domain_timeouts")
+                       "domain_timeouts", "domain_retention_days",
+                       "video_ttl_days")
 
 
 def _effective_cfg_snapshot():

@@ -2613,6 +2613,7 @@ function srvDrawerOpen(s){
     apiStoreFromCenter[k] = dv.api_store !== undefined;
   });
   const timeouts = {}, timeoutsFromCenter = {};
+  const retentions = {}, retentionsFromCenter = {};
   SRV_DOMAINS.forEach(k => {
     const dv = ((s.domains || {})[k] || {});
     let v = dv.timeout_s;
@@ -2620,6 +2621,11 @@ function srvDrawerOpen(s){
     timeouts[k] = Number.isFinite(Number(v))
       ? Math.max(0, Math.min(14400, Number(v))) : 0;
     timeoutsFromCenter[k] = v !== undefined;
+    let rd = dv.retention_days;
+    if(k === "VID" && rd === undefined) rd = dv.video_ttl_days;
+    retentions[k] = Number.isFinite(Number(rd))
+      ? Math.max(0, Math.min(365, Number(rd))) : 7;
+    retentionsFromCenter[k] = rd !== undefined;
   });
   const tw = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
   const ttsWorkers = {};
@@ -2628,7 +2634,8 @@ function srvDrawerOpen(s){
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
              models, ttsWorkers, fallback, apiStore, apiStoreFromCenter,
-             timeouts, timeoutsFromCenter, tab: null,
+             timeouts, timeoutsFromCenter, retentions, retentionsFromCenter,
+             tab: null,
              prevFocus: document.activeElement};
 
   const title = document.getElementById("srvDrawerTitle");
@@ -2770,6 +2777,17 @@ function srvDrawerMergeEffective(d){
     if(v !== undefined){
       SRV_DRW.timeouts[k] = Math.max(0,
         Math.min(14400, Number(v) || 0));
+    }
+  });
+  const drs = (eff.domain_retention_days
+    && typeof eff.domain_retention_days === "object")
+    ? eff.domain_retention_days : {};
+  SRV_DOMAINS.forEach(k => {
+    if(SRV_DRW.dirty[k] || SRV_DRW.retentionsFromCenter[k]) return;
+    let v = drs[k];
+    if(k === "VID" && v === undefined) v = eff.video_ttl_days;
+    if(v !== undefined){
+      SRV_DRW.retentions[k] = Math.max(0, Math.min(365, Number(v) || 0));
     }
   });
   if(merged){
@@ -2946,6 +2964,13 @@ function srvDrawerRenderPane(){
         data-drvtimeout="${k}" onchange="srvDrawerTimeout(this)"
         style="width:100px">
     </label>`);
+  headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px"
+      title="该域数据保留天数；0=永久保留（视频清理默认 7 天）">
+      保留(天)<input type="number" min="0" max="365" step="1"
+        value="${Number(SRV_DRW.retentions[k])}"
+        data-drvretention="${k}" onchange="srvDrawerRetention(this)"
+        style="width:90px">
+    </label>`);
   headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
       title="API 调用结果是否进入对应库，默认进">
       <input type="checkbox" data-drvapi="${k}"
@@ -3038,6 +3063,16 @@ function srvDrawerTimeout(inp){
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
 }
+function srvDrawerRetention(inp){
+  if(!SRV_DRW) return;
+  const k = inp.dataset.drvretention;
+  let n = parseInt(inp.value || "7", 10);
+  if(isNaN(n)) n = 7;
+  SRV_DRW.retentions[k] = Math.max(0, Math.min(365, n));
+  SRV_DRW.retentionsFromCenter[k] = true;
+  SRV_DRW.dirty[k] = true;
+  srvDrawerTabs();
+}
 function srvDrawerApiStore(inp){
   if(!SRV_DRW) return;
   const k = inp.dataset.drvapi;
@@ -3119,6 +3154,10 @@ function srvDrawerBody(){
       item.timeout_s = Math.max(0,
         Math.min(14400, Number(SRV_DRW.timeouts[k]) || 0));
       if(k === "VID") item.video_timeout_s = item.timeout_s;
+    }
+    if(SRV_DRW.dirty[k] || SRV_DRW.retentionsFromCenter[k]){
+      item.retention_days = Math.max(0,
+        Math.min(365, Number(SRV_DRW.retentions[k]) || 0));
     }
     domains[k] = item;
   });

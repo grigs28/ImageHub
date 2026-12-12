@@ -1,5 +1,9 @@
 ImageHub
 
+2026-12-12  v0.39.36 抽屉增加「保留(天)」：
+- 六个 tab 右上角：超时(秒)/保留(天)/API 入库；保留默认 7，0=永久；
+- domains[k].retention_days 下发；VID 同时写 video_ttl_days，驱动每日清理；
+- 已部署 50/70/71。
 2026-12-12  v0.39.35 视频 7 天保留 + 50 管理员分服务器视频库：
 - 各节点 BFF（含 50）启动后每天清理一次 OUTPUT_DIR/video 中超过 video_ttl_days（默认7）的
   mp4/sidecar；0 关闭；
