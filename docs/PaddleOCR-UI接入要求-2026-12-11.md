@@ -736,7 +736,8 @@ POST /ocr
 - 同一业务请求的 ensure/start/heartbeat/end 必须使用同一 request_id；重试不得重复登记活动。
 - ensure 非 2xx、超时或控制器不可达时返回 503/504，**mock/真实上游都必须 0 次命中**，不得绕过控制器直接转发。
 - 不得用 20/60 秒无事件推断长请求结束；195 页及更长任务必须持续 heartbeat。
-- 默认按实际请求分别 ensure `vl` 或 `v6`，不要无条件 `both` 拉起另一引擎。
+- ensure 返回后必须立即 touch(start)，ready hold 同样最多 5 秒；touch(start|heartbeat) 若因引擎已停/正在停止返回 409/503，必须重新 ensure，不得继续转发或静默登记。touch(end) 始终幂等 no-op。
+- 默认按实际请求分别 ensure `vl` 或 `v6`，不要无条件 `both` 拉起另一引擎；`both` 仅限我方 warmup/运维接口。
 - 引擎级 5 秒回收和域租约 release 由我方计算；Aster 只保证活动通知准确、完整、及时。
 
 ### 19.4 我方将实现的回收语义（Aster 只需配合通知）
@@ -789,4 +790,125 @@ POST /ocr
   内含 0.3.2 备份、0.4.0 暂存、控制器 env diff、switch/rollback/verify 脚本；
   `switch.sh` 强制检查 token、`takeover.ok`、控制器 `dry_run=false/takeover=true/
   write_operations_available=true`，切换后 health 不符合 owner 字段自动回滚。
+  （该单阶段脚本已因循环依赖禁用，保留为
+  `switch.single-stage.sh.disabled`；现行两阶段见下一行与 §19.9。）
   当前 5562 仍为 0.3.2，控制器仍 DRY_RUN，未创建 takeover.ok。
+- **2026-12-12 23:43 两阶段包已准备（未应用）**：包版本
+  `2026.12.12-2-two-stage`、网关 0.4.0、prepare/activate/rollback 脚本、
+  脱敏 diff、门禁实测与 `/health` 示例见 §19.9。
+
+### 19.8 两阶段门禁与生产地址核对（PaddleOCR 侧实施前审查补充）
+
+1. **当前 switch.sh 的先后顺序需调整**：它先要求控制器已经 `dry_run=false/takeover=true`，但我方控制器启动对账又必须先看到新 5562 的 owner 三字段；旧 0.3.2 无法提供，单阶段脚本会形成循环依赖。
+2. 请 Aster 提供 `prepare/activate` 两阶段或等价流程：
+   - **prepare**：维护窗口活跃任务为 0，停旧 0.3.2，部署并启动 0.4.x；控制器保持 DRY_RUN，业务 ensure 应 fail-closed，但 5562 `/health` 必须满足 `lifecycle_owner=paddleocr-controller`、`lease_management=false`、`container_management=false`。
+   - **activate**：创建 takeover.ok，我方控制器改真实配置并重启；脚本再检查 token、write_operations_available、owner 和业务冷/热请求，通过后开放流量，失败按约定回滚。
+3. **回滚顺序固定**：我方先 `DRY_RUN=1/TAKEOVER=0` 并重启、移除 takeover.ok，再由 Aster 恢复 0.3.2；不得让旧网关与我方控制器同时管理租约/容器。
+4. 已直接核对 08 生产配置：`OCR_SERVICE_URL=http://192.168.0.71:5562`、`PPOCRV6_SERVICE_URL=http://192.168.0.71:5562`，**两个地址无需再改**。开发机 `.env` 的旧直连地址不代表 08 生产。
+5. 我方将在 **prepare 阶段、创建 takeover.ok 之前**把 5561/7862/8118 收口为仅本机可达，防止激活后出现绕过窗口；v6 容器重建保留模型缓存，Aster 不操作容器。
+6. Aster 请回写两阶段脚本的使用方式与门禁实测；未解决循环依赖前不得执行现有单阶段 switch.sh。
+7. **Aster 落地（2026-12-12 23:43）**：`prepare.sh` / `activate.sh` /
+   `rollback.sh` 已准备，旧单阶段 `switch.sh` 已禁用；门禁实测、脱敏 diff
+   与回滚顺序见 §19.9。**未重启生产 5562、未创建 takeover.ok、未真实接管。**
+
+**本节取代 §19.6 中“先新 5562、后控制器”的单阶段表述；其余责任边界、ensure/touch 和回收语义不变。**
+
+### 19.9 Aster 两阶段落地与门禁实测（2026-12-12 23:43，已准备、未应用）
+
+> 本节同时回写 §19.7 要求的证据与 §19.8 的脚本使用方式。**未重启生产
+> 5562、未创建 `takeover.ok`、未修改控制器 env/重启控制器、未执行真实接管，
+> 08 UI 地址与 MinerU 未动。**
+
+**包与版本**
+
+- 位置：71 `/root/paddleocr-switch-20261212/`；
+- 包版本：`2026.12.12-2-two-stage`（`VERSION`）；
+- 网关版本：`0.4.0`（`staged/ocr_gateway.py.0.4.0`，
+  SHA-256 `727e3574fd73040aedca78bff47816c89aca3bf6d438cbcdf8492e1d270e68c9`）；
+- 新增：`lib.sh`、`gate.py`、`prepare.sh`、`activate.sh`、`rollback.sh`、
+  `tests/test_gate.py`、`tests/run.sh`；
+- 旧 `switch.sh` 已替换为拒绝入口，旧单阶段脚本保留为
+  `switch.single-stage.sh.disabled`。
+
+**两阶段用法**
+
+```bash
+# 阶段一：控制器保持 DRY_RUN，部署 0.4.0，业务 fail-closed，owner 三字段就绪
+/root/paddleocr-switch-20261212/prepare.sh
+
+# 阶段二前置（PaddleOCR 侧）：DRY_RUN=0/TAKEOVER=1，创建 takeover.ok，重启控制器
+# 阶段二：校验 takeover.ok、write_operations_available、owner 三字段和业务健康
+/root/paddleocr-switch-20261212/activate.sh
+# 联合验收时可加真实业务探针：
+/root/paddleocr-switch-20261212/activate.sh --probe-cmd 'curl -fsS ...'
+
+# 留证 / 回滚
+/root/paddleocr-switch-20261212/verify.sh
+/root/paddleocr-switch-20261212/rollback.sh --reason "manual rollback"
+```
+
+**门禁实测（真实环境只读 + 沙箱）**
+
+| 输入 | 门禁 | 结果 |
+|---|---|---|
+| 控制器当前 `/health`（`dry_run=true,takeover=false`） | `prepare-controller` | ok |
+| 控制器当前 `/health` | `rollback-controller` | ok |
+| 控制器当前 `/health` | `activate-controller` | 预期失败：`dry_run!=false`、`takeover!=true`、`write_operations_available!=true` |
+| 5562 当前 `/health`（0.3.2） | `prepare-old-gateway` | ok |
+| 5562 当前 `/health`（0.3.2） | `prepare-gateway` | 预期失败：缺 owner 三字段、版本非 0.4.0 |
+
+另：控制器 token 经 `GET /status` 实测返回 200；token 通过 0600 的 curl
+配置文件传递，不出现在命令行/日志。token 被拒时 prepare 直接退出，不部署。
+
+沙箱（临时目录 + stub `curl`/`systemctl`，不碰生产）：
+
+- 30 项 `gate.py` 单测通过；
+- 13 项 `tests/run.sh` 通过：prepare 成功/幂等/owner 缺失自动回滚/篡改包拒绝/
+  token 被拒拒绝；activate 成功/缺 `takeover.ok` 拒绝/
+  `write_operations_available=false` 拒绝；rollback 仍接管时拒绝、
+  退出接管后恢复、控制器不可达且 inactive 时恢复；verify 脱敏；
+  旧单阶段脚本拒绝执行。
+
+**prepare 阶段 5562 `/health` 契约示例**（沙箱夹具，未在生产激活）：
+
+```json
+{
+  "ok": true,
+  "gateway": "0.4.0",
+  "domain": "PADDLEOCR",
+  "lifecycle_owner": "paddleocr-controller",
+  "lease_management": false,
+  "container_management": false,
+  "controller": {"ok": true, "state": "idle"},
+  "engines": {
+    "vl": {"ready": false, "state": "stopped"},
+    "v6": {"ready": true, "state": "ready"}
+  },
+  "engines_state": "known"
+}
+```
+
+**脱敏配置 diff**（仍只新增控制器四行，无 token/密码）：
+
+```diff
++# ---- Aster controller mode (staged 2026-12-12, not applied) ----
++OCR_GATEWAY_CONTROLLER_URL=http://127.0.0.1:7870
++OCR_GATEWAY_CONTROLLER_TOKEN_FILE=/etc/paddleocr/controller.token
++OCR_GATEWAY_CONTROLLER_UID=0
++OCR_GATEWAY_CONTROLLER_WAIT_S=180
+```
+
+**旧管理路径关闭证明**：0.4.0 在配置 `OCR_GATEWAY_CONTROLLER_URL` 后只走
+`_serve_controller`（ensure/touch + 固定转发 `127.0.0.1:7862` / `127.0.0.1:5561`），
+`/health` 固定返回 `lease_management=false`、`container_management=false`；
+旧租约/containers 代码路径不可达，旧 env 仅保留给回滚。生产 0.3.2 尚未切换，
+因此当前仍由旧路径管理；上述关闭证明在 prepare 部署后生效。
+
+**回滚顺序**：`rollback.sh` 先移除 `takeover.ok`，轮询控制器直到
+`takeover=false`、`write_operations_available=false`、`inflight.total=0`、
+`ensure_waiters=0`、`lease=null`（或控制器不可达且 unit inactive），
+才恢复 0.3.2；控制器仍在 takeover 时拒绝恢复（exit 3），避免双管理。
+
+**当前状态**：生产 5562 仍为 0.3.2；控制器仍
+`enabled=true,dry_run=true,takeover=false,write_operations_available=false`；
+`/etc/paddleocr/takeover.ok` 不存在；切换包已准备、未应用。
