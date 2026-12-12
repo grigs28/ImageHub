@@ -2606,9 +2606,11 @@ function srvDrawerOpen(s){
   ["IMG", "TTS", "ASR"].forEach(k => {
     fallback[k] = String(((s.domains || {})[k] || {}).fallback || "");
   });
-  const apiStore = {};
+  const apiStore = {}, apiStoreFromCenter = {};
   SRV_DOMAINS.forEach(k => {
-    apiStore[k] = ((s.domains || {})[k] || {}).api_store !== false;
+    const dv = ((s.domains || {})[k] || {});
+    apiStore[k] = dv.api_store !== false;
+    apiStoreFromCenter[k] = dv.api_store !== undefined;
   });
   const timeouts = {}, timeoutsFromCenter = {};
   SRV_DOMAINS.forEach(k => {
@@ -2625,8 +2627,8 @@ function srvDrawerOpen(s){
   const doms = {};
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
-             models, ttsWorkers, fallback, apiStore, timeouts,
-             timeoutsFromCenter, tab: null,
+             models, ttsWorkers, fallback, apiStore, apiStoreFromCenter,
+             timeouts, timeoutsFromCenter, tab: null,
              prevFocus: document.activeElement};
 
   const title = document.getElementById("srvDrawerTitle");
@@ -2747,6 +2749,18 @@ function srvDrawerMergeEffective(d){
     });
     SRV_DRW.ttsWorkers = tw;
   }
+  const apiMap = {IMG: "image", VID: "video", TTS: "voice", ASR: "asr",
+                  OCR: "ocr", PADDLEOCR: "paddleocr"};
+  const eas = (eff.api_store && typeof eff.api_store === "object")
+    ? eff.api_store : {};
+  SRV_DOMAINS.forEach(k => {
+    if(SRV_DRW.dirty[k] || SRV_DRW.apiStoreFromCenter[k]) return;
+    const key = apiMap[k];
+    if(key && eas[key] !== undefined){
+      SRV_DRW.apiStore[k] = !!eas[key];
+      SRV_DRW.apiStoreFromCenter[k] = true;
+    }
+  });
   const dts = (eff.domain_timeouts && typeof eff.domain_timeouts === "object")
     ? eff.domain_timeouts : {};
   SRV_DOMAINS.forEach(k => {
@@ -3097,11 +3111,15 @@ function srvDrawerBody(){
     if(k === "IMG" || k === "TTS" || k === "ASR"){
       item.fallback = SRV_DRW.fallback[k] || "";
     }
-    // API 入库与超时：六个 tab 都下发
-    item.api_store = !!SRV_DRW.apiStore[k];
-    item.timeout_s = Math.max(0,
-      Math.min(14400, Number(SRV_DRW.timeouts[k]) || 0));
-    if(k === "VID") item.video_timeout_s = item.timeout_s;
+    // 只下发实际加载到或用户改过的值，避免默认值覆盖节点设置
+    if(SRV_DRW.dirty[k] || SRV_DRW.apiStoreFromCenter[k]){
+      item.api_store = !!SRV_DRW.apiStore[k];
+    }
+    if(SRV_DRW.dirty[k] || SRV_DRW.timeoutsFromCenter[k]){
+      item.timeout_s = Math.max(0,
+        Math.min(14400, Number(SRV_DRW.timeouts[k]) || 0));
+      if(k === "VID") item.video_timeout_s = item.timeout_s;
+    }
     domains[k] = item;
   });
   body.domains = domains;

@@ -1,5 +1,9 @@
 ImageHub
 
+2026-12-12  v0.39.34 抽屉入库/超时不再用默认值覆盖节点（安全审查）：
+- 只下发实际加载到或用户改过的 api_store/timeout_s；
+- 本机 payload 增加 api_store/timeout_s/video_timeout_s；预填节点生效值；
+- 未部署（测试窗口后部署）。
 2026-12-12  v0.39.33 修复 effective 把 0 当空值：
 - video_timeout_s=0 现在正确出现在 /api/config/status effective；
 - 抽屉预填能拿到节点的 0=不限；

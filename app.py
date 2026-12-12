@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.33"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.34"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -5293,14 +5293,23 @@ def _local_server_payload(request):
         "online": True, "local": True, "enabled": True, "drain": False,
         "domains": {
             "IMG": {"enabled": _local_domain_on("IMG"), "state": _dst.get("IMG", "stopped"),
-                    "models": _settings.get("img_models") or {}},
+                    "models": _settings.get("img_models") or {},
+                    "api_store": _api_store("image"),
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("IMG")},
             "VID": {"enabled": _local_domain_on("VID"), "state": _dst.get("VID", "stopped"), "models": {
                 "tela": {"instances": _settings.get("vid_tela_instances") or 1},
-                "raylight": {}}},
+                "raylight": {}},
+                    "api_store": _api_store("video"),
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("VID"),
+                    "video_timeout_s": _settings.get("video_timeout_s")},
             "TTS": {"enabled": _local_domain_on("TTS"), "state": _dst.get("TTS", "stopped"),
-                    "models": _settings.get("tts_models") or {}},
+                    "models": _settings.get("tts_models") or {},
+                    "api_store": _api_store("voice"),
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("TTS")},
             "ASR": {"enabled": _local_domain_on("ASR"), "state": _dst.get("ASR", "stopped"),
-                    "models": _settings.get("asr_models") or {}},
+                    "models": _settings.get("asr_models") or {},
+                    "api_store": _api_store("asr"),
+                    "timeout_s": (_settings.get("domain_timeouts") or {}).get("ASR")},
         },
         "gpus": gpus,
         "resident": {"img": _state.get("loaded"), "tts": _tts.get("state"),
