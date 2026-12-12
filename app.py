@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.37"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.38"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -1082,7 +1082,7 @@ _NODE_ALLOW_EXACT = ("/api/status", "/api/models", "/api/queue", "/api/gpu",
                      "/api/config/status")
 _NODE_ALLOW_PREFIX = ("/v1/", "/api/design/", "/api/video/", "/api/tts/",
                       "/api/asr/", "/api/history", "/api/jobs/", "/image/",
-                      "/thumb/")
+                      "/thumb/", "/api/internal/video/")
 
 
 def _node_allowed(path):
@@ -4832,19 +4832,26 @@ def api_video_library(request: Request, apikey: Optional[str] = None,
     return {"ok": True, "videos": out}
 
 
-@app.get("/api/video/library/all")
-def api_video_library_all(request: Request):
-    """内部/管理员：本机全部视频（节点由 node gate 鉴权）。"""
-    if APP_ROLE != "node":
-        _require_admin(request)
+def _internal_node_auth(request):
+    """内部接口：节点必须显式带正确 node token；中心/单机要求管理员。"""
+    if APP_ROLE == "node":
+        got = (request.headers.get("x-node-token") or "").strip()
+        if not NODE_TOKEN or not hmac.compare_digest(got, NODE_TOKEN):
+            raise HTTPException(401, "unauthorized")
+        return
+    _require_admin(request)
+
+
+@app.get("/api/internal/video/library")
+def api_internal_video_library(request: Request):
+    _internal_node_auth(request)
     return {"ok": True, "videos": _video_library_items(500)}
 
 
-@app.delete("/api/video/library/all/{video_id}")
-def api_video_library_all_delete(video_id: str, request: Request):
+@app.delete("/api/internal/video/delete/{video_id}")
+def api_internal_video_delete(video_id: str, request: Request):
     """内部/管理员：删除本机视频（不做 owner 过滤）。"""
-    if APP_ROLE != "node":
-        _require_admin(request)
+    _internal_node_auth(request)
     if not re.fullmatch(r"[A-Za-z0-9]{1,64}", video_id or ""):
         raise HTTPException(400, "video_id 非法")
     name = f"vid_{video_id}.mp4"
@@ -4859,11 +4866,10 @@ def api_video_library_all_delete(video_id: str, request: Request):
     return {"ok": True}
 
 
-@app.post("/api/video/library/all/clear")
-def api_video_library_all_clear(request: Request):
+@app.post("/api/internal/video/clear")
+def api_internal_video_clear(request: Request):
     """内部/管理员：清空本机视频库（物理删除）。"""
-    if APP_ROLE != "node":
-        _require_admin(request)
+    _internal_node_auth(request)
     removed = 0
     try:
         names = os.listdir(VIDEO_DIR)
@@ -4881,11 +4887,10 @@ def api_video_library_all_clear(request: Request):
     return {"ok": True, "removed": removed}
 
 
-@app.get("/api/video/file/{filename}")
-def api_video_file(filename: str, request: Request):
+@app.get("/api/internal/video/file/{filename}")
+def api_internal_video_file(filename: str, request: Request):
     """内部/管理员：直接读视频文件，不做 owner 过滤。"""
-    if APP_ROLE != "node":
-        _require_admin(request)
+    _internal_node_auth(request)
     name = os.path.basename(filename or "")
     if not name or name != filename or not name.endswith(".mp4"):
         raise HTTPException(404, "视频不存在")
@@ -5555,15 +5560,18 @@ def api_servers_videos(request: Request):
             groups.append(item)
             continue
         url = (f"http://{host}:{_agent_port(s)}"
-               "/agent/proxy/5569/api/video/library/all")
+               "/agent/proxy/5569/api/internal/video/library")
         try:
             d = _agent_get_json(url, tok, timeout=8)
             vids = d.get("videos") or []
             for v in vids:
                 if not isinstance(v, dict):
                     continue
+                fn = str(v.get("file") or "")
+                if not re.fullmatch(r"vid_[A-Za-z0-9]+\.mp4", fn):
+                    continue
                 v["server_id"] = sid
-                v["url"] = f"/api/servers/{sid}/video/{v.get('file') or ''}"
+                v["url"] = f"/api/servers/{sid}/video/{fn}"
                 item["videos"].append(v)
         except urllib.error.HTTPError as e:
             item["error"] = f"HTTP {e.code}"
@@ -5600,7 +5608,7 @@ def _server_video_delete_one(sid, vid):
     if err:
         return False
     url = (f"http://{host}:{_agent_port(s)}"
-           f"/agent/proxy/5569/api/video/library/all/{vid}")
+           f"/agent/proxy/5569/api/internal/video/delete/{vid}")
     try:
         req = urllib.request.Request(url, method="DELETE",
                                      headers={"X-Agent-Token": tok})
@@ -5669,7 +5677,7 @@ def api_servers_videos_clear(request: Request):
             errors.append(f"{sid}: {err}")
             continue
         url = (f"http://{host}:{_agent_port(_s)}"
-               "/agent/proxy/5569/api/video/library/all/clear")
+               "/agent/proxy/5569/api/internal/video/clear")
         try:
             req = urllib.request.Request(url, data=b"{}", method="POST",
                                          headers={"X-Agent-Token": tok,
@@ -5702,7 +5710,7 @@ def api_server_video(sid: str, name: str, request: Request):
     if not tok or not host:
         raise HTTPException(503, "缺少 Agent 令牌或地址")
     url = (f"http://{host}:{_agent_port(s)}"
-           f"/agent/proxy/5569/api/video/file/{nm}")
+           f"/agent/proxy/5569/api/internal/video/file/{nm}")
     try:
         req = urllib.request.Request(url, headers={"X-Agent-Token": tok})
         with urllib.request.urlopen(req, timeout=60) as r:

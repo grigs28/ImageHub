@@ -5751,7 +5751,7 @@ async function loadVideoLibrary(){
           <input type="checkbox" class="videolib-sel" data-id="${esc(v.id)}" onchange="videolibUpdateSel()" style="margin-top:6px">
           <video controls preload="metadata" playsinline
                  style="flex:1;min-width:0;width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#000"
-                 src="${v.url}"></video>
+                 src="${esc(v.url)}"></video>
         </div>
         <details>
           <summary class="sub" style="cursor:pointer">提示词</summary>
@@ -5770,7 +5770,7 @@ async function loadVideoLibrary(){
         </div>
         <div class="sub">${v.seed !== null && v.seed !== undefined ? `种子 ${esc(String(v.seed))} · ` : ""}生成于 ${fmtTime(v.created)}</div>
         <div class="row" style="gap:8px">
-          <a class="mini" href="${v.url}" download>下载</a>
+          <a class="mini" href="${esc(v.url)}" download>下载</a>
           <button class="mini" onclick="videolibCopyPrompt('${esc(v.id)}')">复制提示词</button>
           <button class="mini" onclick="deleteVideo('${v.id}')">删除</button>
         </div>
@@ -5808,7 +5808,7 @@ async function loadVideoLibraryAdmin(){
                    data-server="${esc(g.server_id)}" onchange="videolibUpdateSel()" style="margin-top:6px">
             <video controls preload="metadata" playsinline
                    style="flex:1;min-width:0;width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#000"
-                   src="${v.url}"></video>
+                   src="${esc(v.url)}"></video>
           </div>
           <div class="sub" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <span class="tag">${esc(VID_MODEL_NAMES[v.model] || v.model || "tela")}</span>
@@ -5818,7 +5818,7 @@ async function loadVideoLibraryAdmin(){
             <span>${fmtTime(v.created)}</span>
           </div>
           <div class="row" style="gap:8px">
-            <a class="mini" href="${v.url}" download>下载</a>
+            <a class="mini" href="${esc(v.url)}" download>下载</a>
             <button class="mini" onclick="deleteVideo('${esc(v.id)}','${esc(g.server_id)}')">删除</button>
           </div>
         </div>`).join("");
