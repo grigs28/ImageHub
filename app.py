@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.38"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.39"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -5292,6 +5292,8 @@ def _cluster_config_payload(s):
                 item["api_store"] = v["api_store"]
             if isinstance(v.get("timeout_s"), int):
                 item["timeout_s"] = v["timeout_s"]
+            if isinstance(v.get("retention_days"), int):
+                item["retention_days"] = v["retention_days"]
             doms[str(k)] = item
             continue
         if k not in _CLUSTER_MODEL_DOMAINS or not v.get("managed"):
@@ -5829,6 +5831,8 @@ def api_server_patch(sid: str, req: dict, request: Request):
             if isinstance(req.get("domains"), dict):
                 d = dict(_settings.get("local_domains") or {})
                 tos = dict(_settings.get("domain_timeouts") or {})
+                rmap = dict(_settings.get("domain_retention_days") or {})
+                pending_ttl = None
                 for k, v in req["domains"].items():
                     if k in _DOMAINS and isinstance(v, dict):
                         if "enabled" in v:
@@ -5842,14 +5846,11 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             except (TypeError, ValueError):
                                 raise HTTPException(400, "retention_days 需为 0~365")
                             rd = max(0, min(365, rd))
-                            rmap = dict(_settings.get("domain_retention_days") or {})
                             if rmap.get(k) != rd:
                                 rmap[k] = rd
-                                _settings["domain_retention_days"] = rmap
                                 changed = True
-                            if k == "VID" and _settings.get("video_ttl_days") != rd:
-                                _settings["video_ttl_days"] = rd
-                                changed = True
+                            if k == "VID":
+                                pending_ttl = rd
                         if "timeout_s" in v:
                             try:
                                 tv = int(v.get("timeout_s") or 0)
@@ -5870,6 +5871,11 @@ def api_server_patch(sid: str, req: dict, request: Request):
                                 changed = True
                 _settings["local_domains"] = d
                 _settings["domain_timeouts"] = tos
+                _settings["domain_retention_days"] = rmap
+                if (pending_ttl is not None
+                        and _settings.get("video_ttl_days") != pending_ttl):
+                    _settings["video_ttl_days"] = pending_ttl
+                    changed = True
             if changed:
                 _save_settings()
         return {"ok": True}

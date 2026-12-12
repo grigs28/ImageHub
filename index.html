@@ -2623,9 +2623,10 @@ function srvDrawerOpen(s){
     timeoutsFromCenter[k] = v !== undefined;
     let rd = dv.retention_days;
     if(k === "VID" && rd === undefined) rd = dv.video_ttl_days;
-    retentions[k] = Number.isFinite(Number(rd))
+    retentions[k] = (rd !== undefined && rd !== null
+                     && Number.isFinite(Number(rd)))
       ? Math.max(0, Math.min(365, Number(rd))) : 7;
-    retentionsFromCenter[k] = rd !== undefined;
+    retentionsFromCenter[k] = rd !== undefined && rd !== null;
   });
   const tw = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
   const ttsWorkers = {};
@@ -2965,9 +2966,10 @@ function srvDrawerRenderPane(){
         style="width:100px">
     </label>`);
   headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px"
-      title="该域数据保留天数；0=永久保留（视频清理默认 7 天）">
+      title="${k === "VID" ? "视频保留天数；0=永久（每日清理）" : "当前仅 VID 视频执行保留清理"}">
       保留(天)<input type="number" min="0" max="365" step="1"
         value="${Number(SRV_DRW.retentions[k])}"
+        ${k === "VID" ? "" : "disabled"}
         data-drvretention="${k}" onchange="srvDrawerRetention(this)"
         style="width:90px">
     </label>`);
