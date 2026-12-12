@@ -95,7 +95,7 @@ class ServerPreloadTests(unittest.TestCase):
                                   return_value="127.0.0.1"), \
                 mock.patch.object(imagehub, "_agent_port",
                                   return_value=5578), \
-                mock.patch.object(imagehub.urllib.request, "urlopen",
+                mock.patch.object(imagehub._AGENT_OPENER, "open",
                                   side_effect=fake_urlopen):
             r = self.c.post("/api/servers/srv-a/preload",
                             json={"domain": "TTS", "model": "cosyvoice3"},
@@ -125,3 +125,9 @@ class ServerPreloadTests(unittest.TestCase):
     def test_node_allowlist_has_preload(self):
         self.assertTrue(imagehub._node_allowed("/api/internal/preload"))
         self.assertFalse(imagehub._node_allowed("/api/internal/other"))
+
+    def test_agent_opener_rejects_redirect(self):
+        """预热代理用 _AGENT_OPENER，重定向必须被拒绝（防止 Agent token 外泄）。"""
+        h = imagehub._NoRedirect()
+        self.assertIsNone(h.redirect_request(
+            None, None, 302, "Found", {}, "http://evil.example/"))

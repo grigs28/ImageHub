@@ -1,5 +1,9 @@
 ImageHub
 
+2026-12-13  v0.39.45 安全修复（自动安全审查）：
+- /api/servers/{sid}/preload 改走 _AGENT_OPENER（禁止跟随重定向），
+  防止节点返回 30x 时把 X-Agent-Token 转发到第三方地址；
+- 本机 ASR 可用性读取同样改用 _AGENT_OPENER；新增重定向拒绝测试。
 2026-12-13  v0.39.44 编辑服务器抽屉逐项对齐 AI.01 设置：
 - 新增「预热」列：中心 POST /api/servers/{sid}/preload 经 Agent 调节点
   /api/internal/preload（X-Node-Token），复用 IMG/VID/TTS/ASR 现有预热实现；

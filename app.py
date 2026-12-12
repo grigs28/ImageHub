@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.44"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.45"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -11242,7 +11242,8 @@ def api_server_preload(sid: str, req: dict, request: Request):
         rq = urllib.request.Request(
             url, data=body, method="POST",
             headers={"X-Agent-Token": tok, "Content-Type": "application/json"})
-        with urllib.request.urlopen(rq, timeout=1800) as r:
+        # 禁止自动跟随重定向，避免 X-Agent-Token 被转发到第三方地址
+        with _AGENT_OPENER.open(rq, timeout=1800) as r:
             raw = r.read(65536)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "ignore")[:300]
@@ -11269,7 +11270,7 @@ def api_server_availability(sid: str, request: Request):
             rq = urllib.request.Request(
                 ASR_GATEWAY_URL + "/api/models",
                 headers={"X-Api-Key": ASR_GATEWAY_KEY})
-            with urllib.request.urlopen(rq, timeout=5) as r:
+            with _AGENT_OPENER.open(rq, timeout=5) as r:
                 d = json.loads(r.read().decode("utf-8"))
         except Exception:
             return {"ok": True, "asr": {}}
