@@ -2610,13 +2610,18 @@ function srvDrawerOpen(s){
   SRV_DOMAINS.forEach(k => {
     apiStore[k] = ((s.domains || {})[k] || {}).api_store !== false;
   });
+  const vidCfg = ((s.domains || {}).VID || {});
+  const videoTimeout = Number.isFinite(Number(vidCfg.video_timeout_s))
+    ? Math.max(0, Math.min(14400, Number(vidCfg.video_timeout_s))) : 0;
+  const videoTimeoutFromCenter = vidCfg.video_timeout_s !== undefined;
   const tw = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
   const ttsWorkers = {};
   gpus.forEach(g => { const n = Number(tw[String(g)]) || 0; if(n > 0) ttsWorkers[g] = n; });
   const doms = {};
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
-             models, ttsWorkers, fallback, apiStore, tab: null,
+             models, ttsWorkers, fallback, apiStore, videoTimeout,
+             videoTimeoutFromCenter, tab: null,
              prevFocus: document.activeElement};
 
   const title = document.getElementById("srvDrawerTitle");
@@ -2736,6 +2741,11 @@ function srvDrawerMergeEffective(d){
       if(n > 0) tw[g] = n;
     });
     SRV_DRW.ttsWorkers = tw;
+  }
+  if(!SRV_DRW.dirty.VID && !SRV_DRW.videoTimeoutFromCenter
+     && eff.video_timeout_s !== undefined){
+    SRV_DRW.videoTimeout = Math.max(0,
+      Math.min(14400, Number(eff.video_timeout_s) || 0));
   }
   if(merged){
     srvDrawerTabs();
@@ -2903,15 +2913,26 @@ function srvDrawerRenderPane(){
       <td style="text-align:center"><span data-tip="${esc(SRV_TIPS[m] || "")}"
         style="color:#a9b3c6;cursor:help">ⓘ</span></td></tr>`;
   }).join("");
-  const apiHtml = ["IMG", "VID", "TTS", "ASR"].includes(k)
-    ? `<div style="display:flex;justify-content:flex-end;margin-bottom:6px">
-         <label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
-                title="API 调用结果是否进入图库/语音库，默认进">
-           <input type="checkbox" data-drvapi="${k}"
-             ${SRV_DRW.apiStore[k] ? "checked" : ""}
-             onchange="srvDrawerApiStore(this)"> API 入库
-         </label>
-       </div>`
+  const headBits = [];
+  if(k === "VID"){
+    headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px"
+        title="视频任务排队与生成超时；0=完全不限">
+        超时(秒)<input type="number" min="0" max="14400" step="60"
+          value="${Number(SRV_DRW.videoTimeout) || 0}"
+          data-drvvidtimeout="1" onchange="srvDrawerVidTimeout(this)"
+          style="width:100px">
+      </label>`);
+  }
+  if(["IMG", "VID", "TTS", "ASR"].includes(k)){
+    headBits.push(`<label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
+        title="API 调用结果是否进入图库/语音库，默认进">
+        <input type="checkbox" data-drvapi="${k}"
+          ${SRV_DRW.apiStore[k] ? "checked" : ""}
+          onchange="srvDrawerApiStore(this)"> API 入库
+      </label>`);
+  }
+  const apiHtml = headBits.length
+    ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:18px;margin-bottom:6px">${headBits.join("")}</div>`
     : "";
   box.innerHTML = `${apiHtml}<div class="sub" style="margin-bottom:6px">${k}：GPU 列填该卡 worker 数（0=不用），并发=各卡之和（TTS/ASR 可单独调整）；去掉预热。</div>
     ${(k === "IMG" || k === "TTS" || k === "ASR")
@@ -2984,6 +3005,15 @@ function srvDrawerConc(inp){
   if(isNaN(n)) n = 1;
   cfg.concurrency = Math.max(1, Math.min(k === "IMG" ? 16 : 64, n));
   SRV_DRW.dirty[k] = true;
+  srvDrawerTabs();
+}
+function srvDrawerVidTimeout(inp){
+  if(!SRV_DRW) return;
+  let n = parseInt(inp.value || "0", 10);
+  if(isNaN(n)) n = 0;
+  SRV_DRW.videoTimeout = Math.max(0, Math.min(14400, n));
+  SRV_DRW.videoTimeoutFromCenter = true;
+  SRV_DRW.dirty.VID = true;
   srvDrawerTabs();
 }
 function srvDrawerApiStore(inp){

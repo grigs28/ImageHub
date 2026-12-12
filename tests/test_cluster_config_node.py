@@ -150,6 +150,13 @@ class ClusterConfigNodeTests(unittest.TestCase):
         self.assertFalse(imagehub._settings["api_store"]["image"])
         self.assertTrue(imagehub._settings["api_store"]["video"])
 
+    def test_apply_vid_timeout(self):
+        imagehub._settings["video_timeout_s"] = 600
+        d = _snap(9, domains={"VID": {"enabled": True, "video_timeout_s": 0,
+                                      "models": {"h3v": {"gpus": [0]}}}})
+        self.assertEqual(imagehub._cluster_cfg_apply(d), "applied")
+        self.assertEqual(imagehub._settings["video_timeout_s"], 0)
+
     def test_save_failure_rolls_back(self):
         imagehub._settings["img_models"] = {
             "zimage": {"gpus": [0], "workers": 1}}

@@ -1,5 +1,9 @@
 ImageHub
 
+2026-12-12  v0.39.31 VID 超时随服务器配置下发：
+- 抽屉 VID tab 右上角「超时(秒)」，默认 0=不限；写入 domains.VID.video_timeout_s；
+- 中心校验 0~14400，节点应用为本地 video_timeout_s（排队与生成同值）；
+- 已部署 50/70/71。
 2026-12-12  v0.39.30 抽屉 API 入库开关 + VID 超时默认不限：
 - 每个域 tab 右上角「API 入库」复选框（默认勾选），映射
   domains[k].api_store → 节点 api_store.image/video/voice/asr；OCR/PADDLEOCR 无此项；

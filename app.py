@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.30"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.31"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -5168,6 +5168,8 @@ def _cluster_config_payload(s):
             item["tts_gpu_workers"] = tw
         if isinstance(v.get("api_store"), bool):
             item["api_store"] = v["api_store"]
+        if k == "VID" and isinstance(v.get("video_timeout_s"), int):
+            item["video_timeout_s"] = v["video_timeout_s"]
         doms[str(k)] = item
     return {"server_id": sid,
             "epoch": _server_config_epoch(s),
@@ -5529,6 +5531,16 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             elif not cur.get("tts_gpu_workers") and cur["models"]:
                                 raise HTTPException(
                                     400, "TTS 需同时提供 tts_gpu_workers")
+                    if k == "VID" and "video_timeout_s" in v:
+                        try:
+                            vt = int(v.get("video_timeout_s") or 0)
+                        except (TypeError, ValueError):
+                            raise HTTPException(400, "video_timeout_s 需为 0~14400")
+                        if not 0 <= vt <= 14400:
+                            raise HTTPException(400, "video_timeout_s 需为 0~14400")
+                        if cur.get("video_timeout_s") != vt:
+                            cur["video_timeout_s"] = vt
+                            changed = True
                     if k in ("IMG", "VID", "TTS", "ASR") and "api_store" in v:
                         bv = bool(v.get("api_store"))
                         if cur.get("api_store") != bv:
@@ -8405,6 +8417,14 @@ def _cluster_cfg_validate(domains):
     for k, item in out.items():
         if "api_store" in domains[k]:
             item["api_store"] = bool(domains[k].get("api_store"))
+        if k == "VID" and "video_timeout_s" in domains[k]:
+            try:
+                vt = int(domains[k].get("video_timeout_s") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("video_timeout_s 需为 0~14400")
+            if not 0 <= vt <= 14400:
+                raise ValueError("video_timeout_s 需为 0~14400")
+            item["video_timeout_s"] = vt
     return out
 
 
@@ -8433,7 +8453,8 @@ def _cluster_cfg_apply(data):
     with _SETTINGS_LOCK:
         old = {k: _settings.get(k) for k in
                ("img_models", "tts_models", "tts_gpu_workers", "asr_models",
-                "img_fallback", "tts_fallback", "asr_fallback", "api_store")}
+                "img_fallback", "tts_fallback", "asr_fallback", "api_store",
+                "video_timeout_s")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -8477,6 +8498,9 @@ def _cluster_cfg_apply(data):
                     store[kind] = bool(cleaned[dom]["api_store"])
             if store != (_settings.get("api_store") or {}):
                 _settings["api_store"] = store
+            if "VID" in cleaned and "video_timeout_s" in cleaned["VID"]:
+                _settings["video_timeout_s"] = int(
+                    cleaned["VID"]["video_timeout_s"])
             if not _save_settings():
                 raise RuntimeError("写 settings.json 失败")
         except Exception:
@@ -8576,7 +8600,7 @@ def _cluster_config_loop():
 
 _EFFECTIVE_CFG_KEYS = ("img_models", "tts_models", "tts_gpu_workers",
                        "asr_models", "img_fallback", "tts_fallback",
-                       "asr_fallback", "api_store")
+                       "asr_fallback", "api_store", "video_timeout_s")
 
 
 def _effective_cfg_snapshot():
