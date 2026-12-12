@@ -128,7 +128,10 @@ class Scheduler:
             if limit > 0 and waiting >= limit:
                 raise QueueFull(limit, waiting)
             try:
-                timeout = float(self._timeout_fn() or 0)
+                try:
+                    timeout = float(self._timeout_fn(target) or 0)
+                except TypeError:
+                    timeout = float(self._timeout_fn() or 0)
             except (TypeError, ValueError):
                 timeout = 0.0
             now = self._clock()

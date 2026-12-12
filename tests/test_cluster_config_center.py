@@ -116,6 +116,15 @@ class ClusterConfigCenterTests(unittest.TestCase):
                        headers={"X-Agent-Token": "tok-a"}).json()
         self.assertEqual(d["domains"]["IMG"]["models"]["qwen"]["gpus"], [2])
 
+    def test_api_store_roundtrip(self):
+        r = self._patch("srv-a", {"domains": {"IMG": {
+            "models": {"qwen": {"gpus": [0], "workers": 1}},
+            "api_store": False}}})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = self.c.get("/api/cluster/config",
+                       headers={"X-Agent-Token": "tok-a"}).json()
+        self.assertIs(d["domains"]["IMG"]["api_store"], False)
+
     def test_reject_gpu_outside_managed(self):
         r = self._patch("srv-a", {"domains": {"IMG": {
             "models": {"qwen": {"gpus": [3], "workers": 1}}}}})

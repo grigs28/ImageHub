@@ -1,5 +1,11 @@
 ImageHub
 
+2026-12-12  v0.39.30 抽屉 API 入库开关 + VID 超时默认不限：
+- 每个域 tab 右上角「API 入库」复选框（默认勾选），映射
+  domains[k].api_store → 节点 api_store.image/video/voice/asr；OCR/PADDLEOCR 无此项；
+- video_timeout_s 默认 0 = 视频任务排队与生成都不超时（去掉 4 小时硬顶）；
+  >0 时排队/生成均按该值（60~14400）；
+- 已部署 50/70/71。
 2026-12-12  v0.39.29 k6 令牌发送前校验进程归属（安全审查）：
 - 监听端口的 pid 必须等于该实例 pidfile，cmdline 含 kandinsky、uid 一致；
 - 回环/归属/令牌三项都通过才复用实例或发送 X-K6-Token；

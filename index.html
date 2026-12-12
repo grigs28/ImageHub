@@ -1016,7 +1016,7 @@ client = httpx.Client(verify="imagehub.crt")</pre>
       <label class="small" title="IMG/TTS/ASR 三类共用：等待票总数超过该值直接返回 429">排队上限<input type="number" id="setQueueLimit" min="1" max="2000" step="10" style="width:90px"></label>
       <label class="small" title="单个请求在队列中的最长等待时间，超时返回 504">排队超时(秒)<input type="number" id="setQueueTimeout" min="1" max="86400" step="10" style="width:90px"></label>
       <label class="small" title="模型切换前的防抖窗口，合并短时间内的连续切换请求，避免来回加载">切换防抖(ms)<input type="number" id="setDebounce" min="200" max="500" step="50" style="width:90px"></label>
-      <label class="small" title="视频任务最长生成时间；0=不限（仍有 4 小时硬顶）。15 秒 8 步约 23 分钟，20 步约 45~55 分钟">视频超时(秒)<input type="number" id="setVidTimeout" min="0" max="14400" step="60" style="width:100px" placeholder="0=不限"></label>
+      <label class="small" title="视频任务最长生成/排队时间；0=完全不限（默认）。15 秒 8 步约 23 分钟，20 步约 45~55 分钟">视频超时(秒)<input type="number" id="setVidTimeout" min="0" max="14400" step="60" style="width:100px" placeholder="0=不限"></label>
       <label class="small" title="ASR 无请求超过该时间自动卸载，给 TTS/IMG 让路；0=常驻不自动卸载">ASR 空闲 TTL(秒)<input type="number" id="setAsrTtl" min="0" max="86400" step="30" style="width:90px"></label>
     </div>
 
@@ -2606,13 +2606,17 @@ function srvDrawerOpen(s){
   ["IMG", "TTS", "ASR"].forEach(k => {
     fallback[k] = String(((s.domains || {})[k] || {}).fallback || "");
   });
+  const apiStore = {};
+  SRV_DOMAINS.forEach(k => {
+    apiStore[k] = ((s.domains || {})[k] || {}).api_store !== false;
+  });
   const tw = ((s.domains || {}).TTS || {}).tts_gpu_workers || {};
   const ttsWorkers = {};
   gpus.forEach(g => { const n = Number(tw[String(g)]) || 0; if(n > 0) ttsWorkers[g] = n; });
   const doms = {};
   SRV_DOMAINS.forEach(k => { doms[k] = !!(((s.domains || {})[k] || {}).enabled); });
   SRV_DRW = {id: s.id, isLocal: !!s.local, gpus, doms, dirty: {},
-             models, ttsWorkers, fallback, tab: null,
+             models, ttsWorkers, fallback, apiStore, tab: null,
              prevFocus: document.activeElement};
 
   const title = document.getElementById("srvDrawerTitle");
@@ -2899,7 +2903,17 @@ function srvDrawerRenderPane(){
       <td style="text-align:center"><span data-tip="${esc(SRV_TIPS[m] || "")}"
         style="color:#a9b3c6;cursor:help">ⓘ</span></td></tr>`;
   }).join("");
-  box.innerHTML = `<div class="sub" style="margin-bottom:6px">${k}：GPU 列填该卡 worker 数（0=不用），并发=各卡之和（TTS/ASR 可单独调整）；去掉预热。</div>
+  const apiHtml = ["IMG", "VID", "TTS", "ASR"].includes(k)
+    ? `<div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+         <label class="small" style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"
+                title="API 调用结果是否进入图库/语音库，默认进">
+           <input type="checkbox" data-drvapi="${k}"
+             ${SRV_DRW.apiStore[k] ? "checked" : ""}
+             onchange="srvDrawerApiStore(this)"> API 入库
+         </label>
+       </div>`
+    : "";
+  box.innerHTML = `${apiHtml}<div class="sub" style="margin-bottom:6px">${k}：GPU 列填该卡 worker 数（0=不用），并发=各卡之和（TTS/ASR 可单独调整）；去掉预热。</div>
     ${(k === "IMG" || k === "TTS" || k === "ASR")
       ? `<div class="sub" style="margin-bottom:6px">兜底：
            <label class="srv-gchk"><input type="radio" name="drvFb_${k}" value=""
@@ -2969,6 +2983,13 @@ function srvDrawerConc(inp){
   let n = parseInt(inp.value || "1", 10);
   if(isNaN(n)) n = 1;
   cfg.concurrency = Math.max(1, Math.min(k === "IMG" ? 16 : 64, n));
+  SRV_DRW.dirty[k] = true;
+  srvDrawerTabs();
+}
+function srvDrawerApiStore(inp){
+  if(!SRV_DRW) return;
+  const k = inp.dataset.drvapi;
+  SRV_DRW.apiStore[k] = !!inp.checked;
   SRV_DRW.dirty[k] = true;
   srvDrawerTabs();
 }

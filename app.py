@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.29"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.30"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -828,7 +828,11 @@ def _queue_limit():
         return 500
 
 
-def _queue_timeout():
+def _queue_timeout(target=None):
+    # 视频目标单独使用 video_timeout_s；0 = 排队也不超时
+    if str(target or "").startswith(("direct:h3v", "direct:h3ray",
+                                        "direct:k6")):
+        return float(_video_timeout_s())
     try:
         return max(1.0, float(_settings.get("queue_timeout", 600)))
     except Exception:
@@ -4114,11 +4118,10 @@ def _video_worker_raylight(job_id, req):
                     _video_set(job_id, status="running", progress=10,
                                tela_id=pid)
                     _tmo = _video_timeout_s()
-                    _hard = _tmo if _tmo > 0 else 14400
-                    deadline = time.time() + _hard
+                    deadline = (time.time() + _tmo) if _tmo > 0 else None
                     item = None
                     entry = {}
-                    while time.time() < deadline:
+                    while deadline is None or time.time() < deadline:
                         time.sleep(3)
                         with _VIDEO_JOBS_LOCK:
                             _cur = _VIDEO_JOBS.get(job_id)
@@ -4236,15 +4239,15 @@ class SlotPool:
 
 
 def _video_timeout_s():
-    """0 = 不限（仍有 4 小时硬顶保护）；其他值 60~14400 秒。
+    """0 = 完全不限；其他值 60~14400 秒。
 
     设置缺失/损坏时回退 3600，只有显式配置 0 才视为不限。
     """
-    raw = _settings.get("video_timeout_s", 3600)
+    raw = _settings.get("video_timeout_s", 0)
     try:
         v = int(raw)
     except (TypeError, ValueError):
-        v = 3600
+        v = 0
     return 0 if v == 0 else min(14400, max(60, v))
 
 
@@ -4351,10 +4354,9 @@ def _video_worker_http(job_id, req, svc_key):
                     _video_set(job_id, status="running", tela_id=vid,
                                progress=0)
                     _tmo = _video_timeout_s()
-                    _hard = _tmo if _tmo > 0 else 14400
-                    deadline = time.time() + _hard
+                    deadline = (time.time() + _tmo) if _tmo > 0 else None
                     st = {}
-                    while time.time() < deadline:
+                    while deadline is None or time.time() < deadline:
                         time.sleep(2)
                         with _VIDEO_JOBS_LOCK:
                             _cur = _VIDEO_JOBS.get(job_id)
@@ -5164,6 +5166,8 @@ def _cluster_config_payload(s):
                 if gi >= 0 and ni > 0:
                     tw[str(gi)] = ni
             item["tts_gpu_workers"] = tw
+        if isinstance(v.get("api_store"), bool):
+            item["api_store"] = v["api_store"]
         doms[str(k)] = item
     return {"server_id": sid,
             "epoch": _server_config_epoch(s),
@@ -5525,6 +5529,11 @@ def api_server_patch(sid: str, req: dict, request: Request):
                             elif not cur.get("tts_gpu_workers") and cur["models"]:
                                 raise HTTPException(
                                     400, "TTS 需同时提供 tts_gpu_workers")
+                    if k in ("IMG", "VID", "TTS", "ASR") and "api_store" in v:
+                        bv = bool(v.get("api_store"))
+                        if cur.get("api_store") != bv:
+                            cur["api_store"] = bv
+                            changed = True
                     if k in ("IMG", "TTS", "ASR") and "fallback" in v:
                         fbv = str(v.get("fallback") or "").strip()
                         if fbv and fbv not in _CLUSTER_MODEL_DOMAINS[k]:
@@ -8393,6 +8402,9 @@ def _cluster_cfg_validate(domains):
                           "models": clean, "fallback": fb}
         except HTTPException as e:
             raise ValueError(str(e.detail))
+    for k, item in out.items():
+        if "api_store" in domains[k]:
+            item["api_store"] = bool(domains[k].get("api_store"))
     return out
 
 
@@ -8421,7 +8433,7 @@ def _cluster_cfg_apply(data):
     with _SETTINGS_LOCK:
         old = {k: _settings.get(k) for k in
                ("img_models", "tts_models", "tts_gpu_workers", "asr_models",
-                "img_fallback", "tts_fallback", "asr_fallback")}
+                "img_fallback", "tts_fallback", "asr_fallback", "api_store")}
         try:
             if "IMG" in cleaned or "VID" in cleaned:
                 img = dict(_settings.get("img_models") or {})
@@ -8458,6 +8470,13 @@ def _cluster_cfg_apply(data):
                     fb = cleaned[dom]["fallback"]
                     if _settings.get(key) != fb:
                         _settings[key] = fb
+            store = dict(_settings.get("api_store") or {})
+            for dom, kind in (("IMG", "image"), ("VID", "video"),
+                              ("TTS", "voice"), ("ASR", "asr")):
+                if dom in cleaned and "api_store" in cleaned[dom]:
+                    store[kind] = bool(cleaned[dom]["api_store"])
+            if store != (_settings.get("api_store") or {}):
+                _settings["api_store"] = store
             if not _save_settings():
                 raise RuntimeError("写 settings.json 失败")
         except Exception:
@@ -8557,7 +8576,7 @@ def _cluster_config_loop():
 
 _EFFECTIVE_CFG_KEYS = ("img_models", "tts_models", "tts_gpu_workers",
                        "asr_models", "img_fallback", "tts_fallback",
-                       "asr_fallback")
+                       "asr_fallback", "api_store")
 
 
 def _effective_cfg_snapshot():

@@ -141,6 +141,15 @@ class ClusterConfigNodeTests(unittest.TestCase):
         self.assertFalse(imagehub._CLUSTER_CFG["retry_pending"])
         self.assertEqual(imagehub._CLUSTER_CFG["last_error"], "")
 
+    def test_apply_api_store_per_domain(self):
+        imagehub._settings["api_store"] = {"image": True, "video": True,
+                                           "voice": True, "asr": True}
+        d = _snap(8, domains={"IMG": {"enabled": True, "api_store": False,
+                                      "models": {}}})
+        self.assertEqual(imagehub._cluster_cfg_apply(d), "applied")
+        self.assertFalse(imagehub._settings["api_store"]["image"])
+        self.assertTrue(imagehub._settings["api_store"]["video"])
+
     def test_save_failure_rolls_back(self):
         imagehub._settings["img_models"] = {
             "zimage": {"gpus": [0], "workers": 1}}
