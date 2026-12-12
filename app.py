@@ -60,7 +60,7 @@ from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from pydantic import BaseModel
 
-APP_VERSION = "0.39.39"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
+APP_VERSION = "0.39.40"        # 版本规则：主.次.修订，每段 0-99，0.99.99→1.0.0
 APP_BUILD = "2026-12-12"
 _BOOT_TS = time.time()          # 进程启动时间（面板显示运行时长）
 
@@ -5752,7 +5752,7 @@ def api_server_video_delete(sid: str, video_id: str, request: Request):
     if not tok or not host:
         raise HTTPException(503, "缺少 Agent 令牌或地址")
     url = (f"http://{host}:{_agent_port(s)}"
-           f"/agent/proxy/5569/api/video/library/all/{video_id}")
+           f"/agent/proxy/5569/api/internal/video/delete/{video_id}")
     try:
         req = urllib.request.Request(url, method="DELETE",
                                      headers={"X-Agent-Token": tok})
